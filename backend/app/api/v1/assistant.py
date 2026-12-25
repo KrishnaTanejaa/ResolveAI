@@ -1,13 +1,16 @@
-"""Assistant API v1 endpoints for HR/IT policy RAG."""
+"""Assistant API v1 endpoint orchestrated by LangGraph."""
 
 import logging
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.agent.graph import ResolveAIAgent
 from app.db.session import get_db
+from app.mcp.client import EmployeeMCPClient
 from app.schemas.assistant import AskRequest, AskResponse, Citation
 from app.services.embedding_service import EmbeddingProvider, get_embedding_provider
 from app.services.llm_service import (
@@ -33,19 +36,40 @@ def get_rag_service(
     )
 
 
+def get_mcp_client_factory() -> Callable[[], EmployeeMCPClient]:
+    """Return a factory creating EmployeeMCPClient instances."""
+    return EmployeeMCPClient
+
+
+def get_agent_service(
+    db: Annotated[Session, Depends(get_db)],
+    rag_service: Annotated[RAGService, Depends(get_rag_service)],
+    llm_provider: Annotated[LLMProvider, Depends(get_llm_provider)],
+    mcp_client_factory: Annotated[
+        Callable[[], EmployeeMCPClient], Depends(get_mcp_client_factory)
+    ],
+) -> ResolveAIAgent:
+    """Construct the compiled LangGraph agent with injectable dependencies."""
+    return ResolveAIAgent(
+        db=db,
+        rag_service=rag_service,
+        llm_provider=llm_provider,
+        mcp_client_factory=mcp_client_factory,
+    )
+
+
 @router.post(
     "/ask",
     response_model=AskResponse,
     status_code=status.HTTP_200_OK,
 )
-def ask_assistant(
+async def ask_assistant(
     payload: AskRequest,
-    db: Annotated[Session, Depends(get_db)],
-    rag_service: Annotated[RAGService, Depends(get_rag_service)],
+    agent: Annotated[ResolveAIAgent, Depends(get_agent_service)],
 ) -> AskResponse:
-    """Answer an HR/IT policy question with grounded citations."""
+    """Answer HR/IT policy and employee queries via compiled LangGraph orchestration."""
     try:
-        result = rag_service.answer_question(db=db, question=payload.question)
+        state = await agent.ainvoke(payload.question)
     except LLMConfigurationError as exc:
         logger.warning("Assistant request rejected due to missing LLM configuration")
         raise HTTPException(
@@ -59,15 +83,15 @@ def ask_assistant(
             detail=str(exc),
         ) from exc
     except SQLAlchemyError as exc:
-        logger.error("Database error during assistant retrieval: %s", type(exc).__name__)
+        logger.error("Database error during assistant execution: %s", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to query policy knowledge base due to an internal error.",
         ) from exc
 
     return AskResponse(
-        answer=result.answer,
-        status=result.status,
+        answer=state["answer"],
+        status=state["status"],
         citations=[
             Citation(
                 document=c.document,
@@ -75,6 +99,8 @@ def ask_assistant(
                 source=c.source,
                 chunk_id=c.chunk_id,
             )
-            for c in result.citations
+            for c in state.get("citations", [])
         ],
+        route_used=state.get("route_used", "rag"),
+        tools_used=state.get("tools_used", []),
     )

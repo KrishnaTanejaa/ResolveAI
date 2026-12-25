@@ -15,6 +15,7 @@ ResolveAI is an HR and IT support backend built with FastAPI, PostgreSQL (`pgvec
 - **ORM & Migrations**: SQLAlchemy 2.0 (synchronous sessions) + Alembic + `pgvector`
 - **Embeddings**: `sentence-transformers/all-MiniLM-L6-v2` (384-dim, CPU-compatible)
 - **LLM**: Google Gen AI Python SDK (`google-genai`)
+- **Agent Orchestration**: Official `langgraph` (`1.3.6`) compiled `StateGraph`
 - **MCP**: Official Python `mcp` SDK (`1.30.0`, `FastMCP` + `stdio` transport)
 - **Database**: PostgreSQL 16 with `pgvector` extension (`psycopg` v3 driver)
 - **Testing & Linting**: Pytest, HTTPX, Ruff
@@ -172,9 +173,17 @@ $env:DATABASE_URL = "postgresql+psycopg://resolveai:resolveai_dev_password@127.0
 python -m app.cli.mcp_demo
 ```
 
-## Current Limitations (Milestone 5)
+## LangGraph Agent Architecture (Milestone 6)
+
+`POST /api/v1/assistant/ask` is orchestrated by a compiled `langgraph` `StateGraph` (`app.agent.graph.ResolveAIAgent`) using typed `AgentState`:
+
+- **Nodes**: `route` → conditional edge (`policy_rag` | `employee_mcp` | `combined` | `clarification` | `out_of_scope`) → `run_rag` / `run_mcp` / `run_combined` → `synthesize` → `END` (or `handle_clarification` / `handle_refusal` → `END`).
+- **Structured LLM Routing (`app.agent.router`)**: Classifies queries with Gemini JSON output, validates arguments with Pydantic (`RouterDecision`), enforces `ALLOWED_MCP_TOOLS = {"get_leave_balance", "get_employee_details"}`, defaults omitted leave year to the current calendar year (`year_assumed=True`), and extracts `policy_query` for `combined` queries.
+- **Response Schema (`AskResponse`)**: Preserves `answer`, `status` (`answered`, `insufficient_context`, `clarification_needed`, `out_of_scope`), and `citations`, and adds non-sensitive execution metadata `route_used` (`rag`, `mcp`, `both`, `clarification`, `refusal`) and `tools_used`.
+
+## Current Limitations (Milestone 6)
 
 - Local-development-only: no authentication, RBAC, PII redaction, or rate limiting.
-- Employee & leave balance data is synthetic (`E101`–`E105` for 2026); MCP tools are read-only and not yet wired into LangGraph or the HTTP assistant endpoint.
-- Basic RAG prompt grounding only; comprehensive prompt-injection and domain guardrails are pending.
+- Basic router/RAG prompt delimiting and tool allowlisting only; comprehensive prompt-injection protection and voice interface are scheduled for the next milestone.
+- Employee & leave balance data is synthetic (`E101`–`E105` for 2026); MCP tools are read-only.
 - `tickets.category` and `tickets.priority` remain `null`.

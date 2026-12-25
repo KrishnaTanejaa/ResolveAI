@@ -14,7 +14,7 @@ from app.main import app
 from app.models.knowledge import PolicyChunk, PolicyDocument
 from app.services.embedding_service import get_embedding_provider
 from app.services.ingestion_service import ingest_knowledge_base, parse_markdown_policy
-from app.services.llm_service import GeminiLLMProvider, LLMProviderError
+from app.services.llm_service import GeminiLLMProvider, LLMProviderError, get_llm_provider
 from app.services.rag_service import RAGService
 from app.services.retrieval_service import retrieve_relevant_chunks
 
@@ -190,6 +190,9 @@ def test_rag_grounded_answer_and_server_side_citations(
             }
         )
     )
+    app.dependency_overrides[get_llm_provider] = lambda: FakeLLMProvider(
+        response_text=json.dumps({"route": "policy_rag"})
+    )
     app.dependency_overrides[get_rag_service] = lambda: RAGService(
         embedding_provider=embedder,
         llm_provider=fake_llm,
@@ -233,6 +236,9 @@ def test_rag_rejects_fabricated_citations(
             }
         )
     )
+    app.dependency_overrides[get_llm_provider] = lambda: FakeLLMProvider(
+        response_text=json.dumps({"route": "policy_rag"})
+    )
     app.dependency_overrides[get_rag_service] = lambda: RAGService(
         embedding_provider=embedder,
         llm_provider=fake_llm,
@@ -252,6 +258,9 @@ def test_rag_insufficient_context_on_empty_kb(client: TestClient) -> None:
     """Empty knowledge base returns insufficient_context without calling the LLM."""
     embedder = DeterministicFakeEmbeddingProvider()
     fake_llm = FakeLLMProvider(response_text="{}")
+    app.dependency_overrides[get_llm_provider] = lambda: FakeLLMProvider(
+        response_text=json.dumps({"route": "policy_rag"})
+    )
     app.dependency_overrides[get_rag_service] = lambda: RAGService(
         embedding_provider=embedder,
         llm_provider=fake_llm,
@@ -287,6 +296,7 @@ def test_assistant_missing_api_key_returns_503_and_preserves_tickets(
     ingest_knowledge_base(db_session, kb_dir, embedder)
 
     unconfigured_llm = GeminiLLMProvider(api_key=None, model="gemini-2.5-flash")
+    app.dependency_overrides[get_llm_provider] = lambda: unconfigured_llm
     app.dependency_overrides[get_rag_service] = lambda: RAGService(
         embedding_provider=embedder,
         llm_provider=unconfigured_llm,
@@ -318,6 +328,9 @@ def test_assistant_malformed_llm_response_returns_502(
     embedder = DeterministicFakeEmbeddingProvider()
     ingest_knowledge_base(db_session, kb_dir, embedder)
 
+    app.dependency_overrides[get_llm_provider] = lambda: FakeLLMProvider(
+        response_text=json.dumps({"route": "policy_rag"})
+    )
     app.dependency_overrides[get_rag_service] = lambda: RAGService(
         embedding_provider=embedder,
         llm_provider=FakeLLMProvider(response_text="not valid json"),
@@ -389,6 +402,9 @@ def test_real_sentence_transformer_typo_retrieval_regression(
                 "cited_chunk_ids": ["POL-HR-001:annual-leave-entitlement:0"],
             }
         )
+    )
+    app.dependency_overrides[get_llm_provider] = lambda: FakeLLMProvider(
+        response_text=json.dumps({"route": "policy_rag"})
     )
     app.dependency_overrides[get_rag_service] = lambda: RAGService(
         embedding_provider=provider,

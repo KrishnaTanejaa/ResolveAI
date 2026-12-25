@@ -29,8 +29,15 @@ class Citation(BaseModel):
 
 
 class AskResponse(BaseModel):
-    """Structured response from the HR/IT policy assistant."""
+    """Structured response from the ResolveAI LangGraph assistant."""
 
     answer: str
-    status: Literal["answered", "insufficient_context"]
+    status: Literal[
+        "answered",
+        "insufficient_context",
+        "clarification_needed",
+        "out_of_scope",
+    ]
     citations: list[Citation] = Field(default_factory=list)
+    route_used: Literal["rag", "mcp", "both", "clarification", "refusal"] = "rag"
+    tools_used: list[str] = Field(default_factory=list)

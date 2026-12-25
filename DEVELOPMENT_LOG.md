@@ -1,5 +1,37 @@
 # ResolveAI — Development Log
 
+## Milestone 6 — 25 December 2026: LangGraph Agent Orchestration
+
+**Status**: COMPLETE (Compiled `langgraph` 1.3.6 `StateGraph` integrated into `POST /api/v1/assistant/ask`, 8/8 live Gemini + MCP end-to-end queries verified, 39/39 pytest passing, Ruff passing)
+
+### Implementation Summary
+
+- **Dependency (`backend/pyproject.toml`)**: Added `langgraph>=0.3.0,<2.0.0` (installed `langgraph-1.3.6`).
+- **Agent Package (`backend/app/agent/`)**:
+  - `state.py`: Typed `AgentState` (`question`, `route`, `policy_query`, `employee_id`, `year`, `year_assumed`, `leave_type`, `mcp_tool`, `policy_result`, `mcp_result`, `mcp_error`, `answer`, `status`, `citations`, `route_used`, `tools_used`).
+  - `router.py`: Structured Gemini router (`RouterDecision`), strict `ALLOWED_MCP_TOOLS` allowlist, `^E\d{1,6}$` ID validation, current-year default (`year_assumed=True`), and `policy_query` extraction for combined queries.
+  - `graph.py`: Compiled `StateGraph` (`route` -> conditional edge -> `run_rag` / `run_mcp` / `run_combined` / `handle_clarification` / `handle_refusal` -> `synthesize` -> `END`), invoking employee tools strictly through `EmployeeMCPClient` over stdio.
+- **API Integration (`app/schemas/assistant.py`, `app/api/v1/assistant.py`)**: Wired `ResolveAIAgent` into `POST /api/v1/assistant/ask`, preserving `answer`, `status`, `citations` and adding `route_used` + `tools_used`.
+- **Tests (`backend/tests/test_agent.py`, `backend/tests/test_rag.py`)**: Added 9 LangGraph orchestration tests covering policy routing, genuine MCP routing, combined queries, unknown employee, missing ID clarification, out-of-scope refusal, unanswerable policy, disallowed tools/args, and MCP/Gemini failures.
+
+### Commands Executed & Actual Test / Lint Results
+
+- `docker compose up --build -d backend` — Rebuilt `resolveai-backend` with `langgraph-1.3.6`.
+- Live end-to-end queries (`http://127.0.0.1:8000/api/v1/assistant/ask`):
+  - Q1 (HR leave policy) -> `200 answered`, `route_used="rag"`, `POL-HR-001:annual-leave-entitlement:0`
+  - Q2 (`E102` 2026 annual balance) -> `200 answered`, `route_used="mcp"`, `11` remaining days
+  - Q3 (`E103` department) -> `200 answered`, `route_used="mcp"`, `IT Operations (full_time)`
+  - Q4 (Combined leave policy + `E102` balance) -> `200 answered`, `route_used="both"`, `["policy_rag", "mcp:get_leave_balance"]`, `POL-HR-001:annual-leave-entitlement:0` + `11` remaining days
+  - Q5 (VPN troubleshooting) -> `200 answered`, `route_used="rag"`, `POL-IT-002:common-connection-drops-and-dns-issues:0`
+  - Q6 (`E999` unknown employee) -> `200 insufficient_context`, `route_used="mcp"`, `tools_used=[]`
+  - Q7 (`What is my leave balance?`) -> `200 clarification_needed`, `route_used="clarification"`
+  - Q8 (`What is the capital of France?`) -> `200 out_of_scope`, `route_used="refusal"`
+- Existing APIs: `GET /health` (`200`), `GET /ready` (`200`), `GET /api/v1/tickets` (`200`, `total: 3`).
+- `.\.venv\Scripts\pytest.exe -v` against `resolveai_test` — **39 passed in 25.68s**.
+- `.\.venv\Scripts\ruff.exe check .` — **All checks passed!**
+
+---
+
 ## Milestone 5 — 25 December 2026: MCP Server and Client Integration
 
 **Status**: COMPLETE (Official `mcp` 1.30.0 `FastMCP` stdio server, async `EmployeeMCPClient`, Docker/host CLI demo, 30/30 pytest passing, Ruff passing, existing ticket & RAG APIs verified)
