@@ -37,6 +37,30 @@ env/
 .coverage
 htmlcov/
 
+# Database dumps & local DB files
+*.dump
+*.bak
+*.sqlite
+*.sqlite3
+*.db
+
+# Model weights & HuggingFace caches
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.onnx
+.cache/
+hf_cache/
+
+# Credentials, keys & logs
+*.pem
+*.key
+*.p12
+*credentials*.json
+*secret*.json
+*.log
+
 # IDE / OS
 .vscode/
 .idea/
