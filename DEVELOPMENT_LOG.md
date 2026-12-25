@@ -1,5 +1,28 @@
 # ResolveAI — Development Log
 
+## Milestone 5 — 25 December 2026: MCP Server and Client Integration
+
+**Status**: COMPLETE (Official `mcp` 1.30.0 `FastMCP` stdio server, async `EmployeeMCPClient`, Docker/host CLI demo, 30/30 pytest passing, Ruff passing, existing ticket & RAG APIs verified)
+
+### Implementation Summary
+
+- **MCP SDK (`backend/pyproject.toml`)**: Added `mcp>=1.2.0,<2.0.0` (installed `mcp-1.30.0`).
+- **Stream Separation (`backend/app/core/logging.py`)**: Added optional `stream` parameter to `configure_logging(...)` so the MCP stdio server logs exclusively to `sys.stderr` while keeping `stdout` reserved for JSON-RPC frames.
+- **MCP Server (`backend/app/mcp/server.py`)**: Implemented `FastMCP("resolveai-employee-mcp")` exposing two read-only tools backed by `employee_service` and `SessionLocal`: `get_leave_balance(employee_id, year, leave_type)` and `get_employee_details(employee_id)` (minimized to `employee_id`, `department`, `employment_type`).
+- **MCP Client (`backend/app/mcp/client.py`)**: Implemented reusable async `EmployeeMCPClient` managing `stdio_client` + `ClientSession` lifecycle, bounded timeouts, `list_tools()`, `call_tool()`, `MCPClientError` / `MCPToolError` handling, and clean subprocess teardown.
+- **Demo CLI (`backend/app/cli/mcp_demo.py`)**: Connects over stdio, lists discovered tools, calls `get_leave_balance("E102", 2026, "annual")`, prints the JSON result (`remaining_days: 11.0`), and closes cleanly.
+- **Tests (`backend/tests/test_mcp.py`)**: Added 5 genuine stdio protocol integration tests covering initialization/discovery, annual/sick/fractional/zero balances, data minimization, unknown/invalid/missing-record errors, and client lifecycle/startup failure.
+
+### Commands Executed & Actual Test / Lint Results
+
+- `docker compose up --build -d backend` — Rebuilt `resolveai-backend` with `mcp-1.30.0`.
+- `docker compose exec -T backend python -m app.cli.mcp_demo` — Discovered `get_leave_balance` and `get_employee_details`, returned `E102` annual 2026 (`entitled_days: 18.0`, `used_days: 7.0`, `remaining_days: 11.0`).
+- Existing APIs (`http://127.0.0.1:8000`): `GET /health` (`200`), `GET /ready` (`200`), `GET /api/v1/tickets` (`200`, `total: 3`), `POST /api/v1/assistant/ask` (`200 answered` with `POL-HR-001:annual-leave-entitlement:0`).
+- `.\.venv\Scripts\pytest.exe -v` against `resolveai_test` (using `127.0.0.1:5433` to avoid Windows `localhost` IPv6 `::1` timeout) — **30 passed in 18.94s**.
+- `.\.venv\Scripts\ruff.exe check .` — **All checks passed!**
+
+---
+
 ## Milestone 4 — 25 December 2026: Employee Data Layer
 
 **Status**: COMPLETE (PostgreSQL schema, Alembic `20261225_0003`, idempotent 5-employee seed, typed service layer, 25/25 pytest passing, Ruff passing, existing ticket & RAG APIs verified)

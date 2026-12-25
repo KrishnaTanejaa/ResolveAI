@@ -2,9 +2,13 @@
 
 import logging
 import sys
+from typing import TextIO
 
 
-def configure_logging(log_level: str = "INFO") -> None:
+def configure_logging(
+    log_level: str = "INFO",
+    stream: TextIO | None = None,
+) -> None:
     """Configure root and application loggers with a readable structured format."""
     level = getattr(logging, log_level.upper(), logging.INFO)
 
@@ -13,7 +17,7 @@ def configure_logging(log_level: str = "INFO") -> None:
         datefmt="%Y-%m-%dT%H:%M:%S%z",
     )
 
-    handler = logging.StreamHandler(sys.stdout)
+    handler = logging.StreamHandler(stream if stream is not None else sys.stdout)
     handler.setFormatter(formatter)
 
     root_logger = logging.getLogger()

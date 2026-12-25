@@ -15,6 +15,7 @@ ResolveAI is an HR and IT support backend built with FastAPI, PostgreSQL (`pgvec
 - **ORM & Migrations**: SQLAlchemy 2.0 (synchronous sessions) + Alembic + `pgvector`
 - **Embeddings**: `sentence-transformers/all-MiniLM-L6-v2` (384-dim, CPU-compatible)
 - **LLM**: Google Gen AI Python SDK (`google-genai`)
+- **MCP**: Official Python `mcp` SDK (`1.30.0`, `FastMCP` + `stdio` transport)
 - **Database**: PostgreSQL 16 with `pgvector` extension (`psycopg` v3 driver)
 - **Testing & Linting**: Pytest, HTTPX, Ruff
 - **Containerization**: Docker & Docker Compose
@@ -149,9 +150,31 @@ python -m app.cli.seed_employees
    ruff check .
    ```
 
-## Current Limitations (Milestone 4)
+## MCP Architecture (Milestone 5)
+
+ResolveAI uses the official Python `mcp` SDK (`1.30.0`) with **stdio** transport to expose read-only employee data tools without direct SQL access or public HTTP endpoints:
+
+- **Host / Caller** (`app.cli.mcp_demo`, future LangGraph agent): Launches and owns the `EmployeeMCPClient` lifecycle.
+- **MCP Client** (`app.mcp.client.EmployeeMCPClient`): Spawns the MCP server subprocess over stdio, initializes the `ClientSession`, discovers tools (`tools/list`), invokes tools (`tools/call`) with bounded timeouts, and tears down the subprocess cleanly.
+- **MCP Server** (`app.mcp.server`, `FastMCP("resolveai-employee-mcp")`): Listens on `stdin`/`stdout` for JSON-RPC frames, directs all application logs exclusively to `stderr`, validates arguments, and delegates to `app.services.employee_service`.
+- **Available Read-Only Tools**:
+  1. `get_leave_balance(employee_id: str, year: int, leave_type: "annual" | "sick")` → returns `employee_id`, `year`, `leave_type`, `entitled_days`, `used_days`, `remaining_days`.
+  2. `get_employee_details(employee_id: str)` → returns only `employee_id`, `department`, `employment_type` (no employee names or unnecessary PII).
+
+### MCP Verification Commands
+
+```powershell
+# Run the MCP demonstration inside Docker (discovers tools & queries E102 annual 2026)
+docker compose exec -T backend python -m app.cli.mcp_demo
+
+# Or run locally from backend/ (use 127.0.0.1 on Windows to avoid IPv6 ::1 lookup delay)
+$env:DATABASE_URL = "postgresql+psycopg://resolveai:resolveai_dev_password@127.0.0.1:5433/resolveai"
+python -m app.cli.mcp_demo
+```
+
+## Current Limitations (Milestone 5)
 
 - Local-development-only: no authentication, RBAC, PII redaction, or rate limiting.
-- Employee & leave balance data is synthetic (`E101`–`E105` for 2026) and exposed only via the internal Python service layer (no public HTTP endpoints, MCP, LangGraph, or voice interface yet).
+- Employee & leave balance data is synthetic (`E101`–`E105` for 2026); MCP tools are read-only and not yet wired into LangGraph or the HTTP assistant endpoint.
 - Basic RAG prompt grounding only; comprehensive prompt-injection and domain guardrails are pending.
 - `tickets.category` and `tickets.priority` remain `null`.
