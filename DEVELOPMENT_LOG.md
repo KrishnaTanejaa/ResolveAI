@@ -1,0 +1,98 @@
+# ResolveAI — Development Log
+
+## Day 2 — 20 December 2026: HR/IT Policy RAG and Citations
+
+**Status**: COMPLETE (All Day 2 acceptance criteria verified: Docker Compose healthy, Alembic `20261220_0002` at head, 6 policies / 24 chunks ingested idempotently, `gemini-3.5-flash-lite` live HR/IT/typo/unanswerable queries verified, Day 1 ticket APIs verified, 20/20 pytest passing against `resolveai_test`, Ruff passing)
+
+### Implementation Summary
+
+- **Synthetic HR/IT Knowledge Base (`knowledge_base/*.md`)**: Added 6 fictional demonstration policies (`POL-HR-001`..`003`, `POL-IT-001`..`003`) covering annual/sick leave, remote work, attendance/working hours, password reset/account security, VPN troubleshooting, and IT support/equipment requests.
+- **Database & Alembic (`backend/app/models/knowledge.py`, `20261220_0002_knowledge_base_rag.py`)**: Added `policy_documents` and `policy_chunks` tables with 384-dim `pgvector` `Vector(384)` column and `CASCADE` foreign key. Preserved `tickets` and `20261218_0001`.
+- **Embeddings & Idempotent Ingestion (`embedding_service.py`, `ingestion_service.py`, `app/cli/ingest.py`)**: Implemented lazy-loaded CPU `SentenceTransformerEmbeddingProvider` (`all-MiniLM-L6-v2`, 384-dim, normalized) and heading-aware Markdown chunker with SHA-256 `content_hash` idempotency, update replacement, and deleted-file cleanup.
+- **Semantic Retrieval (`retrieval_service.py`)**: Exact `pgvector` cosine-distance retrieval (`top_k=3`, configurable `relevance_threshold=0.35`).
+- **Gemini LLM & Grounded RAG (`llm_service.py`, `rag_service.py`)**: Minimal `LLMProvider` protocol + `GeminiLLMProvider` (`google-genai`, bounded timeout, safe 502/503 errors, no credential leakage). `RAGService` treats question and chunks as untrusted data, rejects fabricated `chunk_id`s, constructs `Citation` metadata server-side, and downgrades to `insufficient_context` when evidence is missing or ungrounded.
+- **API & Tests (`app/api/v1/assistant.py`, `app/schemas/assistant.py`, `tests/test_rag.py`)**: Added `POST /api/v1/assistant/ask` and 10 new tests covering chunking, idempotent ingestion, pgvector retrieval, grounded citations, fabricated-citation rejection, empty KB, blank input, missing API key (503), malformed LLM output (502), and real `all-MiniLM-L6-v2` retrieval.
+
+### Commands Executed & Actual Test / Lint Results
+
+- **Model Sync & Typo Diagnosis**:
+  - Confirmed `.env` and container `GEMINI_MODEL=gemini-3.5-flash-lite` (synchronized across `.env.example`, `backend/app/core/config.py`, `docker-compose.yml`, and `README.md` after `gemini-2.5-flash` returned 404 for new accounts).
+  - Compared real `all-MiniLM-L6-v2` retrieval scores: `"How many annual leave days do employees receive?"` (`0.6417` sick-leave, `0.6374` annual-leave) vs `"How many annual leave days do employes receive?"` (`0.5992` annual-leave, rank #1, well above `0.35`). Root cause of the intermittent manual `insufficient_context` was lightweight LLM stochastic abstention rather than retrieval; mitigated with `temperature=0.0` in `llm_service.py` and explicit typo-tolerance guidance in `rag_service.py` `SYSTEM_PROMPT`.
+- **Ingestion Idempotency**: `docker compose exec -T backend python -m app.cli.ingest` — `scanned=6, inserted=0, updated=0, unchanged=6, deleted=0, chunks_written=0`.
+- **Live API Verification (`http://127.0.0.1:8000`)**:
+  - `GET /health` -> `200`, `GET /ready` -> `200`.
+  - HR query (`"How many annual leave days do full-time employees receive?"`) -> `200 answered` with `POL-HR-001:annual-leave-entitlement:0`.
+  - Typo HR query (`"How many annual leave days do employes receive?"`) -> `200 answered` across 4/4 runs with `POL-HR-001:annual-leave-entitlement:0`.
+  - IT query (`"What should I do if the corporate VPN disconnects frequently?"`) -> `200 answered` with `POL-IT-002:common-connection-drops-and-dns-issues:0` (after 1 transient `502` on an earlier burst call).
+  - Unanswerable query (`"What is the company dental insurance reimbursement limit?"`) -> `200 insufficient_context` with `citations: []`.
+  - Day 1 Ticket APIs: `POST /api/v1/tickets` -> `201`, `GET /api/v1/tickets?limit=5&offset=0` -> `200`.
+- **Tests (`pytest`)**: `.\.venv\Scripts\pytest.exe -v` against `resolveai_test` — **20 passed in 123.17s** (including both `@pytest.mark.slow` real `all-MiniLM-L6-v2` tests).
+- **Lint (`ruff check .`)**: `.\.venv\Scripts\ruff.exe check .` — **All checks passed!**
+
+---
+
+## Day 1 — 18 December 2026: Foundation, PostgreSQL, pgvector, Ticket APIs and Tests
+
+**Status**: COMPLETE (All Day 1 acceptance criteria verified: Docker Compose healthy, `pgvector` 1.0.0 & Alembic `20261218_0001` at head on dev & test DBs, 9/9 pytest passing, Ruff passing, API smoke tests & restart persistence verified)
+
+### Implementation Summary
+
+Implemented the Day 1 backend foundation in `D:\Software Files\ResolveAI`:
+- FastAPI application with environment-based configuration (`pydantic-settings`), structured logging without sensitive data, and OpenAPI docs.
+- Health (`/health`) and database readiness (`/ready`, returning HTTP 503 when PostgreSQL is unavailable) endpoints.
+- Synchronous SQLAlchemy 2.0 database engine and `get_db` session dependency.
+- `Ticket` ORM model with UUID primary key, `ticket_status` PostgreSQL enum (`open`, `in_progress`, `awaiting_approval`, `resolved`, `rejected`), nullable `category` and `priority`, and timezone-aware `created_at` / `updated_at` timestamps.
+- Separate Pydantic v2 request/response schemas with whitespace trimming and blank-input rejection.
+- Ticket API v1 endpoints: `POST /api/v1/tickets` (201), `GET /api/v1/tickets` (bounded `limit`/`offset` pagination, deterministic ordering), and `GET /api/v1/tickets/{ticket_id}` (200 / 404).
+- Docker Compose configuration with `pgvector/pgvector:pg16`, persistent `postgres_data` volume, healthcheck, and containerized FastAPI backend.
+- Initial Alembic migration (`20261218_0001_initial_tickets.py`) enabling `CREATE EXTENSION IF NOT EXISTS vector` and creating the `tickets` table.
+- Pytest integration test suite using an isolated PostgreSQL test database (`TEST_DATABASE_URL`).
+
+### Files Created
+
+- `.gitignore`, `.env.example`, `docker-compose.yml`, `README.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`
+- `backend/pyproject.toml`, `backend/Dockerfile`, `backend/alembic.ini`
+- `backend/app/__init__.py`, `backend/app/main.py`
+- `backend/app/core/__init__.py`, `backend/app/core/config.py`, `backend/app/core/logging.py`
+- `backend/app/db/__init__.py`, `backend/app/db/base.py`, `backend/app/db/session.py`
+- `backend/app/models/__init__.py`, `backend/app/models/ticket.py`
+- `backend/app/schemas/__init__.py`, `backend/app/schemas/ticket.py`
+- `backend/app/services/__init__.py`, `backend/app/services/ticket_service.py`
+- `backend/app/api/__init__.py`, `backend/app/api/health.py`, `backend/app/api/v1/__init__.py`, `backend/app/api/v1/tickets.py`
+- `backend/migrations/env.py`, `backend/migrations/script.py.mako`, `backend/migrations/versions/20261218_0001_initial_tickets.py`
+- `backend/tests/__init__.py`, `backend/tests/conftest.py`, `backend/tests/test_health.py`, `backend/tests/test_tickets.py`
+
+### Architecture Decisions and Reasons
+
+- **Synchronous SQLAlchemy 2.0 + `psycopg` v3**: Matches Day 1 requirements and keeps session lifecycle simple and predictable with FastAPI `Depends(get_db)`.
+- **Deterministic Pagination (`created_at DESC, id DESC`)**: Prevents duplicate or skipped rows across pages when multiple tickets share the same timestamp.
+- **Global & Route-Level `SQLAlchemyError` Handling**: Ensures internal database exceptions and connection details are never leaked to API clients.
+- **Isolated `TEST_DATABASE_URL` Guard**: `tests/conftest.py` explicitly raises an error if `TEST_DATABASE_URL == DATABASE_URL` to prevent destructive `TRUNCATE` operations against the development database.
+
+### Commands Executed & Actual Test / Lint Results
+
+- **Docker Verification**: `docker --version` (`29.10.2`), `docker compose version` (`v5.8.1`), `docker info --format "{{.ServerVersion}}"` (`29.10.2`).
+- **Port & Config Updates**: Mapped `resolveai-db` host port to `127.0.0.1:5433:5432` (preserving native PostgreSQL 18 on `5432` and internal container port `5432` via `db:5432`) across `docker-compose.yml`, `.env.example`, `.env`, `backend/app/core/config.py`, `backend/alembic.ini`, `backend/tests/conftest.py`, and `README.md`.
+- **Docker Compose Startup & Health**: `docker compose up --build -d` and `docker compose ps` — `resolveai-db` (`pgvector/pgvector:pg16`) `Up (healthy)` on `127.0.0.1:5433->5432/tcp`; `resolveai-backend` `Up` on `127.0.0.1:8000->8000/tcp`.
+- **Databases & Migrations**:
+  - `docker compose exec -T db psql -U resolveai -d postgres -c "CREATE DATABASE resolveai_test;"`
+  - Verified `\dx vector` (`1.0.0`), `\dt` (`tickets`, `alembic_version`), and `SELECT version_num FROM alembic_version;` (`20261218_0001`) on both `resolveai` and `resolveai_test`.
+  - `.\.venv\Scripts\alembic.exe current` (with session `$env:DATABASE_URL` on `localhost:5433/resolveai`): `20261218_0001 (head)`.
+- **API Smoke Tests & Restart Persistence**:
+  - `GET /health` -> `200`, `GET /ready` -> `200`, `GET /docs` -> `200`.
+  - `POST /api/v1/tickets` -> `201` (status `open`), `GET /api/v1/tickets?limit=10&offset=0` -> `200` (`total: 1`), `GET /api/v1/tickets/{id}` -> `200`.
+  - Blank `POST /api/v1/tickets` -> `422`; nonexistent UUID `GET /api/v1/tickets/00000000-0000-0000-0000-000000000000` -> `404`.
+  - `docker compose restart backend` followed by `GET /api/v1/tickets/{id}` -> `200` (ticket persisted across restart).
+- **Tests (`pytest`)**: `.\.venv\Scripts\pytest.exe -v` (with session `$env:DATABASE_URL` on `resolveai` and `$env:TEST_DATABASE_URL` on `resolveai_test` at `localhost:5433`) — **9 passed in 63.51s**. Confirmed dev DB ticket count remained `1` after pytest ran.
+- **Lint (`ruff check .`)**: `.\.venv\Scripts\ruff.exe check .` — **All checks passed!**
+
+### Known Issues and Limitations
+
+- **Global `DATABASE_URL` env var**: The host environment has a global `DATABASE_URL=postgres://...` set, which overrides `.env` in `pydantic-settings`. Host-side CLI runs (`alembic`, `pytest`, `uvicorn`) require overriding `$env:DATABASE_URL` in the shell session to `postgresql+psycopg://...@localhost:5433/resolveai`.
+- **No Git repository initialized**: `git status` reports this directory is not yet a Git repository.
+- Local-development-only: no authentication, RBAC, or rate limiting.
+
+### Remaining Work & Next Milestone
+
+- **Immediate**: Open `D:\Software Files\ResolveAI` as the active workspace, run `docker compose up --build -d`, create `resolveai_test`, and run `pytest -v` and `ruff check .` to verify Day 1 acceptance criteria.
+- **Next Milestone (Day 2 — 19 Dec)**: LLM integration, ticket understanding (`category`, `priority`), knowledge ingestion, RAG, and citations.
