@@ -1,5 +1,30 @@
 # ResolveAI — Development Log
 
+## Milestone 4 — 25 December 2026: Employee Data Layer
+
+**Status**: COMPLETE (PostgreSQL schema, Alembic `20261225_0003`, idempotent 5-employee seed, typed service layer, 25/25 pytest passing, Ruff passing, existing ticket & RAG APIs verified)
+
+### Implementation Summary
+
+- **Models (`backend/app/models/employee.py`)**: Added `Employee` (`employee_id` PK, `name`, `department`, `employment_type`) and `LeaveBalance` (`id` UUID PK, `employee_id` FK `ON DELETE CASCADE`, `year`, `leave_type` enum `annual`/`sick`, `entitled_days` & `used_days` `Numeric(5, 2)`). Enforced unique `(employee_id, year, leave_type)`, non-negative days, `used_days <= entitled_days`, and valid `year`. `remaining_days` is calculated dynamically (`entitled_days - used_days`), not stored.
+- **Alembic Migration (`20261225_0003_employee_data_layer.py`)**: Extended history from `20261220_0002`, preserving `tickets`, `policy_documents`, `policy_chunks`, and existing data.
+- **Idempotent Seed (`employee_seed_service.py`, `app/cli/seed_employees.py`)**: Seeded 5 fictional employees (`E101`–`E105`) with 2026 annual and sick leave balances (including `E102`: annual `18.00`/`7.00`/`11.00`, sick `10.00`/`2.00`/`8.00`, plus fractional/part-time cases `E101`, `E104`, `E105`).
+- **Service Layer (`employee_service.py`)**: Typed, parameterized SQLAlchemy functions (`get_employee_by_id`, `get_leave_balances_by_employee_and_year`, `get_leave_balance_by_type`, `calculate_remaining_days`) with explicit domain errors (`EmployeeNotFoundError`, `LeaveBalanceNotFoundError`, `InvalidEmployeeQueryError`), independent of Gemini/RAG/MCP and without public HTTP endpoints.
+- **Tests (`backend/tests/test_employees.py`)**: Added 5 integration/constraint tests covering seed idempotency, lookup & unknown/blank IDs, annual/sick/fractional calculations, missing year/invalid leave type, and PostgreSQL integrity constraints.
+
+### Commands Executed & Actual Test / Lint Results
+
+- `docker compose up --build -d backend` & `docker compose exec -T backend alembic current` — **`20261225_0003 (head)`**.
+- `docker compose exec -T backend python -m app.cli.seed_employees` (run twice):
+  - Run 1: `employees(inserted=5, updated=0, unchanged=0), balances(inserted=10, updated=0, unchanged=0)`
+  - Run 2: `employees(inserted=0, updated=0, unchanged=5), balances(inserted=0, updated=0, unchanged=10)`
+- `docker compose exec -T db psql -U resolveai -d resolveai ...` — Verified all 10 `leave_balances` rows, `E102` balances (`11.00` annual, `8.00` sick remaining), and preserved counts (`tickets=3, docs=6, chunks=24`).
+- Existing APIs (`http://127.0.0.1:8000`): `GET /health` (`200`), `GET /ready` (`200`), `GET /api/v1/tickets` (`200`, `total: 3`), `POST /api/v1/assistant/ask` (`200 answered` with `POL-HR-001:annual-leave-entitlement:0`).
+- `.\.venv\Scripts\pytest.exe -v` against `resolveai_test` — **25 passed in 116.99s**.
+- `.\.venv\Scripts\ruff.exe check .` — **All checks passed!**
+
+---
+
 ## Day 2 — 20 December 2026: HR/IT Policy RAG and Citations
 
 **Status**: COMPLETE (All Day 2 acceptance criteria verified: Docker Compose healthy, Alembic `20261220_0002` at head, 6 policies / 24 chunks ingested idempotently, `gemini-3.5-flash-lite` live HR/IT/typo/unanswerable queries verified, Day 1 ticket APIs verified, 20/20 pytest passing against `resolveai_test`, Ruff passing)

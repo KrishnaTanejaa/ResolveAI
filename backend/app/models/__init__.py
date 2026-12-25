@@ -1,6 +1,15 @@
 """SQLAlchemy ORM models."""
 
+from app.models.employee import Employee, LeaveBalance, LeaveType
 from app.models.knowledge import PolicyChunk, PolicyDocument
 from app.models.ticket import Ticket, TicketStatus
 
-__all__ = ["PolicyChunk", "PolicyDocument", "Ticket", "TicketStatus"]
+__all__ = [
+    "Employee",
+    "LeaveBalance",
+    "LeaveType",
+    "PolicyChunk",
+    "PolicyDocument",
+    "Ticket",
+    "TicketStatus",
+]

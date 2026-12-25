@@ -57,7 +57,12 @@ def db_session(test_engine) -> Generator[Session, None, None]:
         expire_on_commit=False,
     )
     with testing_session_local() as session:
-        session.execute(text("TRUNCATE TABLE policy_chunks, policy_documents, tickets CASCADE"))
+        session.execute(
+            text(
+                "TRUNCATE TABLE leave_balances, employees, "
+                "policy_chunks, policy_documents, tickets CASCADE"
+            )
+        )
         session.commit()
         yield session
         session.rollback()

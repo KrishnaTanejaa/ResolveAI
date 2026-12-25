@@ -71,6 +71,7 @@ Run from repository root (Docker):
 ```powershell
 docker compose exec backend alembic upgrade head
 docker compose exec backend python -m app.cli.ingest
+docker compose exec backend python -m app.cli.seed_employees
 ```
 
 Or locally from `backend/` (with session env vars if a global `DATABASE_URL` is set):
@@ -78,6 +79,7 @@ Or locally from `backend/` (with session env vars if a global `DATABASE_URL` is 
 $env:DATABASE_URL = "postgresql+psycopg://resolveai:resolveai_dev_password@localhost:5433/resolveai"
 alembic upgrade head
 python -m app.cli.ingest
+python -m app.cli.seed_employees
 ```
 
 ## Example API Requests
@@ -147,9 +149,9 @@ python -m app.cli.ingest
    ruff check .
    ```
 
-## Current Limitations (Day 2)
+## Current Limitations (Milestone 4)
 
 - Local-development-only: no authentication, RBAC, PII redaction, or rate limiting.
-- Basic RAG prompt grounding only; comprehensive prompt-injection and domain guardrails are scheduled for Dec 22.
-- No LangGraph orchestration, MCP PostgreSQL employee queries, or voice interface yet (scheduled for Dec 21–22).
+- Employee & leave balance data is synthetic (`E101`–`E105` for 2026) and exposed only via the internal Python service layer (no public HTTP endpoints, MCP, LangGraph, or voice interface yet).
+- Basic RAG prompt grounding only; comprehensive prompt-injection and domain guardrails are pending.
 - `tickets.category` and `tickets.priority` remain `null`.
