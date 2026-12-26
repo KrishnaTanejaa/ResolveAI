@@ -37,7 +37,12 @@ class AskResponse(BaseModel):
         "insufficient_context",
         "clarification_needed",
         "out_of_scope",
+        "blocked",
     ]
     citations: list[Citation] = Field(default_factory=list)
-    route_used: Literal["rag", "mcp", "both", "clarification", "refusal"] = "rag"
+    route_used: Literal["rag", "mcp", "both", "clarification", "refusal", "blocked"] = "rag"
     tools_used: list[str] = Field(default_factory=list)
+    redactions_applied: list[str] = Field(default_factory=list)
+    timings_ms: dict[str, float] = Field(default_factory=dict)
+    llm_calls: int = 0
+    llm_retries: int = 0

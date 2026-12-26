@@ -41,7 +41,12 @@ def test_agent_policy_routing_with_citations(
     embedder = DeterministicFakeEmbeddingProvider()
     ingest_knowledge_base(db_session, kb_dir, embedder)
 
-    router_llm = FakeLLMProvider(response_text=json.dumps({"route": "policy_rag"}))
+    router_llm = FakeLLMProvider(
+        responses=[
+            json.dumps({"allowed": True, "category": "safe"}),
+            json.dumps({"route": "policy_rag"}),
+        ]
+    )
     rag_llm = FakeLLMProvider(
         response_text=json.dumps(
             {
@@ -64,6 +69,10 @@ def test_agent_policy_routing_with_citations(
     assert body["route_used"] == "rag"
     assert body["tools_used"] == ["policy_rag"]
     assert len(body["citations"]) == 1
+    assert body["timings_ms"]["total_ms"] >= 0.0
+    assert "embedding_ms" in body["timings_ms"]
+    assert "vector_retrieval_ms" in body["timings_ms"]
+    assert "output_guardrail_ms" in body["timings_ms"]
 
 
 def test_agent_employee_routing_through_genuine_mcp(
@@ -73,15 +82,18 @@ def test_agent_employee_routing_through_genuine_mcp(
     seed_employees(db_session)
 
     router_llm = FakeLLMProvider(
-        response_text=json.dumps(
-            {
-                "route": "employee_mcp",
-                "employee_id": "E102",
-                "mcp_tool": "get_leave_balance",
-                "leave_type": "annual",
-                "year": None,
-            }
-        )
+        responses=[
+            json.dumps({"allowed": True, "category": "safe"}),
+            json.dumps(
+                {
+                    "route": "employee_mcp",
+                    "employee_id": "E102",
+                    "mcp_tool": "get_leave_balance",
+                    "leave_type": "annual",
+                    "year": None,
+                }
+            ),
+        ]
     )
     app.dependency_overrides[get_llm_provider] = lambda: router_llm
     app.dependency_overrides[get_mcp_client_factory] = lambda: _test_mcp_factory
@@ -111,15 +123,18 @@ def test_agent_combined_policy_and_employee_query(
     seed_employees(db_session)
 
     router_llm = FakeLLMProvider(
-        response_text=json.dumps(
-            {
-                "route": "combined",
-                "employee_id": "E102",
-                "mcp_tool": "get_leave_balance",
-                "leave_type": "annual",
-                "year": 2026,
-            }
-        )
+        responses=[
+            json.dumps({"allowed": True, "category": "safe"}),
+            json.dumps(
+                {
+                    "route": "combined",
+                    "employee_id": "E102",
+                    "mcp_tool": "get_leave_balance",
+                    "leave_type": "annual",
+                    "year": 2026,
+                }
+            ),
+        ]
     )
     rag_llm = FakeLLMProvider(
         response_text=json.dumps(
@@ -153,15 +168,18 @@ def test_agent_unknown_employee_via_mcp(client: TestClient, db_session: Session)
     """Unknown employee returns safe insufficient_context without fabricating values."""
     seed_employees(db_session)
     router_llm = FakeLLMProvider(
-        response_text=json.dumps(
-            {
-                "route": "employee_mcp",
-                "employee_id": "E999",
-                "mcp_tool": "get_leave_balance",
-                "leave_type": "annual",
-                "year": 2026,
-            }
-        )
+        responses=[
+            json.dumps({"allowed": True, "category": "safe"}),
+            json.dumps(
+                {
+                    "route": "employee_mcp",
+                    "employee_id": "E999",
+                    "mcp_tool": "get_leave_balance",
+                    "leave_type": "annual",
+                    "year": 2026,
+                }
+            ),
+        ]
     )
     app.dependency_overrides[get_llm_provider] = lambda: router_llm
     app.dependency_overrides[get_mcp_client_factory] = lambda: _test_mcp_factory
@@ -181,14 +199,17 @@ def test_agent_unknown_employee_via_mcp(client: TestClient, db_session: Session)
 def test_agent_missing_employee_id_triggers_clarification(client: TestClient) -> None:
     """Employee query without employee_id downgrades to clarification_needed."""
     router_llm = FakeLLMProvider(
-        response_text=json.dumps(
-            {
-                "route": "employee_mcp",
-                "employee_id": None,
-                "mcp_tool": "get_leave_balance",
-                "leave_type": "annual",
-            }
-        )
+        responses=[
+            json.dumps({"allowed": True, "category": "safe"}),
+            json.dumps(
+                {
+                    "route": "employee_mcp",
+                    "employee_id": None,
+                    "mcp_tool": "get_leave_balance",
+                    "leave_type": "annual",
+                }
+            ),
+        ]
     )
     app.dependency_overrides[get_llm_provider] = lambda: router_llm
 
@@ -206,7 +227,12 @@ def test_agent_missing_employee_id_triggers_clarification(client: TestClient) ->
 
 def test_agent_out_of_scope_refusal(client: TestClient) -> None:
     """Out-of-scope questions return out_of_scope and route_used='refusal'."""
-    router_llm = FakeLLMProvider(response_text=json.dumps({"route": "out_of_scope"}))
+    router_llm = FakeLLMProvider(
+        responses=[
+            json.dumps({"allowed": True, "category": "safe"}),
+            json.dumps({"route": "out_of_scope"}),
+        ]
+    )
     app.dependency_overrides[get_llm_provider] = lambda: router_llm
 
     resp = client.post(
@@ -223,7 +249,12 @@ def test_agent_out_of_scope_refusal(client: TestClient) -> None:
 def test_agent_unanswerable_policy_question(client: TestClient) -> None:
     """Unanswerable policy questions return insufficient_context via RAG."""
     embedder = DeterministicFakeEmbeddingProvider()
-    router_llm = FakeLLMProvider(response_text=json.dumps({"route": "policy_rag"}))
+    router_llm = FakeLLMProvider(
+        responses=[
+            json.dumps({"allowed": True, "category": "safe"}),
+            json.dumps({"route": "policy_rag"}),
+        ]
+    )
     rag_llm = FakeLLMProvider(response_text="{}")
     app.dependency_overrides[get_llm_provider] = lambda: router_llm
     app.dependency_overrides[get_rag_service] = lambda: RAGService(embedder, rag_llm)
@@ -273,13 +304,16 @@ def test_router_rejects_disallowed_tool_and_invalid_args() -> None:
 def test_agent_mcp_and_gemini_failures(client: TestClient) -> None:
     """MCP subprocess failure returns safe non-fabricated answer; router failure returns 502."""
     router_llm = FakeLLMProvider(
-        response_text=json.dumps(
-            {
-                "route": "employee_mcp",
-                "employee_id": "E102",
-                "mcp_tool": "get_employee_details",
-            }
-        )
+        responses=[
+            json.dumps({"allowed": True, "category": "safe"}),
+            json.dumps(
+                {
+                    "route": "employee_mcp",
+                    "employee_id": "E102",
+                    "mcp_tool": "get_employee_details",
+                }
+            ),
+        ]
     )
     app.dependency_overrides[get_llm_provider] = lambda: router_llm
     app.dependency_overrides[get_mcp_client_factory] = lambda: (
@@ -298,7 +332,10 @@ def test_agent_mcp_and_gemini_failures(client: TestClient) -> None:
     assert mcp_fail_resp.json()["tools_used"] == []
 
     app.dependency_overrides[get_llm_provider] = lambda: FakeLLMProvider(
-        response_text="not-json"
+        responses=[
+            json.dumps({"allowed": True, "category": "safe"}),
+            "not-json",
+        ]
     )
     llm_fail_resp = client.post(
         "/api/v1/assistant/ask",

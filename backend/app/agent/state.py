@@ -11,12 +11,13 @@ RouteName = Literal[
     "clarification",
     "out_of_scope",
 ]
-RouteUsed = Literal["rag", "mcp", "both", "clarification", "refusal"]
+RouteUsed = Literal["rag", "mcp", "both", "clarification", "refusal", "blocked"]
 AgentStatus = Literal[
     "answered",
     "insufficient_context",
     "clarification_needed",
     "out_of_scope",
+    "blocked",
 ]
 
 
@@ -24,6 +25,12 @@ class AgentState(TypedDict, total=False):
     """Shared state passed between LangGraph nodes."""
 
     question: str
+    request_id: str
+    timings_ms: dict[str, float]
+    guardrail_allowed: bool
+    guardrail_category: str | None
+    guardrail_message: str | None
+
     route: RouteName
     policy_query: str | None
     employee_id: str | None
@@ -42,3 +49,6 @@ class AgentState(TypedDict, total=False):
     citations: list[CitationItem]
     route_used: RouteUsed
     tools_used: list[str]
+    redactions_applied: list[str]
+    llm_calls: int
+    llm_retries: int

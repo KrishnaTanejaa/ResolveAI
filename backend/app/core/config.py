@@ -22,7 +22,12 @@ class Settings(BaseSettings):
     # Gemini LLM configuration
     gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
     gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="GEMINI_MODEL")
-    gemini_timeout_seconds: float = Field(default=30.0, alias="GEMINI_TIMEOUT_SECONDS")
+    gemini_timeout_seconds: float = Field(default=15.0, alias="GEMINI_TIMEOUT_SECONDS")
+    llm_max_retries: int = Field(default=2, alias="LLM_MAX_RETRIES")
+    llm_request_deadline_seconds: float = Field(
+        default=45.0,
+        alias="LLM_REQUEST_DEADLINE_SECONDS",
+    )
 
     # Embedding & RAG configuration
     embedding_model_name: str = Field(
@@ -30,6 +35,7 @@ class Settings(BaseSettings):
         alias="EMBEDDING_MODEL_NAME",
     )
     embedding_dimension: int = Field(default=384, alias="EMBEDDING_DIMENSION")
+    prewarm_embeddings: bool = Field(default=True, alias="PREWARM_EMBEDDINGS")
     rag_top_k: int = Field(default=3, alias="RAG_TOP_K")
     rag_relevance_threshold: float = Field(default=0.35, alias="RAG_RELEVANCE_THRESHOLD")
     knowledge_base_dir: str = Field(default="../knowledge_base", alias="KNOWLEDGE_BASE_DIR")

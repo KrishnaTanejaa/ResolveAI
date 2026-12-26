@@ -2,7 +2,8 @@
 
 import json
 import logging
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from typing import Literal
 
 from sqlalchemy.orm import Session
@@ -10,7 +11,10 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.services.embedding_service import EmbeddingProvider
 from app.services.llm_service import LLMProvider, LLMProviderError
-from app.services.retrieval_service import RetrievedChunk, retrieve_relevant_chunks
+from app.services.retrieval_service import (
+    RetrievedChunk,
+    retrieve_relevant_chunks_with_timings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +57,7 @@ class RAGResult:
     answer: str
     status: Literal["answered", "insufficient_context"]
     citations: list[CitationItem]
+    timings_ms: dict[str, float] = field(default_factory=dict)
 
 
 def _build_user_prompt(question: str, chunks: list[RetrievedChunk]) -> str:
@@ -113,26 +118,30 @@ class RAGService:
                 citations=[],
             )
 
-        chunks = retrieve_relevant_chunks(
+        chunks, retrieval_timings = retrieve_relevant_chunks_with_timings(
             db=db,
             query=cleaned_question,
             embedding_provider=self.embedding_provider,
             top_k=self.top_k,
             relevance_threshold=self.relevance_threshold,
         )
+        timings = dict(retrieval_timings)
 
         if not chunks:
             return RAGResult(
                 answer=INSUFFICIENT_CONTEXT_MESSAGE,
                 status="insufficient_context",
                 citations=[],
+                timings_ms=timings,
             )
 
         user_prompt = _build_user_prompt(cleaned_question, chunks)
+        llm_start = time.perf_counter()
         raw_response = self.llm_provider.generate_json(
             system_prompt=SYSTEM_PROMPT,
             user_prompt=user_prompt,
         )
+        timings["rag_llm_ms"] = round((time.perf_counter() - llm_start) * 1000.0, 2)
 
         try:
             payload = json.loads(_strip_json_fences(raw_response))
@@ -152,6 +161,7 @@ class RAGService:
                 answer=model_answer or INSUFFICIENT_CONTEXT_MESSAGE,
                 status="insufficient_context",
                 citations=[],
+                timings_ms=timings,
             )
 
         if model_status != "answered" or not model_answer:
@@ -159,6 +169,7 @@ class RAGService:
                 answer=INSUFFICIENT_CONTEXT_MESSAGE,
                 status="insufficient_context",
                 citations=[],
+                timings_ms=timings,
             )
 
         chunk_map = {chunk.chunk_id: chunk for chunk in chunks}
@@ -188,10 +199,12 @@ class RAGService:
                 answer=INSUFFICIENT_CONTEXT_MESSAGE,
                 status="insufficient_context",
                 citations=[],
+                timings_ms=timings,
             )
 
         return RAGResult(
             answer=model_answer,
             status="answered",
             citations=valid_citations,
+            timings_ms=timings,
         )

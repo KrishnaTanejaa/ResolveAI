@@ -3,6 +3,9 @@
 import os
 from collections.abc import Generator
 
+# Disable heavy embedding pre-warming during unit/integration tests unless explicitly enabled.
+os.environ.setdefault("PREWARM_EMBEDDINGS", "false")
+
 import pytest
 from alembic import command
 from alembic.config import Config

@@ -1,8 +1,10 @@
 """Compiled LangGraph workflow orchestrating policy RAG and employee MCP tools."""
 
 import logging
+import time
+import uuid
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy.orm import Session
@@ -10,7 +12,13 @@ from sqlalchemy.orm import Session
 from app.agent.router import ALLOWED_MCP_TOOLS, route_question
 from app.agent.state import AgentState, RouteName
 from app.mcp.client import EmployeeMCPClient, MCPClientError, MCPToolError
-from app.services.llm_service import LLMProvider
+from app.security.input_guardrail import SAFE_BLOCKED_MESSAGE, InputGuardrail
+from app.security.output_guardrail import OutputGuardrail
+from app.services.llm_service import (
+    LLMProvider,
+    get_llm_request_metrics,
+    reset_llm_request_metrics,
+)
 from app.services.rag_service import INSUFFICIENT_CONTEXT_MESSAGE, RAGResult, RAGService
 
 logger = logging.getLogger(__name__)
@@ -66,16 +74,22 @@ class ResolveAIAgent:
         rag_service: RAGService,
         llm_provider: LLMProvider,
         mcp_client_factory: Callable[[], EmployeeMCPClient] | None = None,
+        input_guardrail: InputGuardrail | None = None,
+        output_guardrail: OutputGuardrail | None = None,
     ) -> None:
         self.db = db
         self.rag_service = rag_service
         self.llm_provider = llm_provider
         self.mcp_client_factory = mcp_client_factory or EmployeeMCPClient
+        self.input_guardrail = input_guardrail or InputGuardrail(llm_provider=llm_provider)
+        self.output_guardrail = output_guardrail or OutputGuardrail()
         self._graph = self._compile_graph()
 
     def _compile_graph(self):
         builder = StateGraph(AgentState)
 
+        builder.add_node("input_guardrail", self._input_guardrail_node)
+        builder.add_node("handle_blocked", self._blocked_node)
         builder.add_node("route", self._route_node)
         builder.add_node("run_rag", self._rag_node)
         builder.add_node("run_mcp", self._mcp_node)
@@ -83,8 +97,17 @@ class ResolveAIAgent:
         builder.add_node("handle_clarification", self._clarification_node)
         builder.add_node("handle_refusal", self._refusal_node)
         builder.add_node("synthesize", self._synthesize_node)
+        builder.add_node("output_guardrail", self._output_guardrail_node)
 
-        builder.add_edge(START, "route")
+        builder.add_edge(START, "input_guardrail")
+        builder.add_conditional_edges(
+            "input_guardrail",
+            self._check_input_guardrail,
+            {
+                "allowed": "route",
+                "blocked": "handle_blocked",
+            },
+        )
         builder.add_conditional_edges(
             "route",
             self._select_route,
@@ -99,18 +122,74 @@ class ResolveAIAgent:
         builder.add_edge("run_rag", "synthesize")
         builder.add_edge("run_mcp", "synthesize")
         builder.add_edge("run_combined", "synthesize")
-        builder.add_edge("handle_clarification", END)
-        builder.add_edge("handle_refusal", END)
-        builder.add_edge("synthesize", END)
+        builder.add_edge("handle_blocked", "output_guardrail")
+        builder.add_edge("handle_clarification", "output_guardrail")
+        builder.add_edge("handle_refusal", "output_guardrail")
+        builder.add_edge("synthesize", "output_guardrail")
+        builder.add_edge("output_guardrail", END)
 
         return builder.compile()
 
+    def _input_guardrail_node(self, state: AgentState) -> dict[str, Any]:
+        decision = self.input_guardrail.evaluate(state["question"])
+        timings = dict(state.get("timings_ms", {}))
+        timings["input_guardrail_deterministic_ms"] = decision.deterministic_ms
+        if decision.semantic_ms > 0.0:
+            timings["input_guardrail_semantic_ms"] = decision.semantic_ms
+        return {
+            "guardrail_allowed": decision.allowed,
+            "guardrail_category": decision.category,
+            "guardrail_message": decision.message,
+            "timings_ms": timings,
+        }
+
+    @staticmethod
+    def _check_input_guardrail(state: AgentState) -> Literal["allowed", "blocked"]:
+        return "allowed" if state.get("guardrail_allowed") else "blocked"
+
+    def _blocked_node(self, state: AgentState) -> dict[str, Any]:
+        return {
+            "answer": state.get("guardrail_message") or SAFE_BLOCKED_MESSAGE,
+            "status": "blocked",
+            "citations": [],
+            "route_used": "blocked",
+            "tools_used": [],
+        }
+
+    def _output_guardrail_node(self, state: AgentState) -> dict[str, Any]:
+        out_start = time.perf_counter()
+        answer_res = self.output_guardrail.redact_text(state.get("answer", ""))
+        clean_citations, cit_redactions = self.output_guardrail.redact_citations(
+            state.get("citations", [])
+        )
+        combined_redactions: list[str] = []
+        for cat in answer_res.redactions_applied + cit_redactions:
+            if cat not in combined_redactions:
+                combined_redactions.append(cat)
+        timings = dict(state.get("timings_ms", {}))
+        timings["output_guardrail_ms"] = round((time.perf_counter() - out_start) * 1000.0, 2)
+        return {
+            "answer": answer_res.text,
+            "citations": clean_citations,
+            "redactions_applied": combined_redactions,
+            "timings_ms": timings,
+        }
+
     def _route_node(self, state: AgentState) -> dict[str, Any]:
+        route_start = time.perf_counter()
         decision, year_assumed = route_question(
             llm_provider=self.llm_provider,
             question=state["question"],
         )
-        logger.info("Agent routed question to route=%s tool=%s", decision.route, decision.mcp_tool)
+        timings = dict(state.get("timings_ms", {}))
+        timings["route_ms"] = round((time.perf_counter() - route_start) * 1000.0, 2)
+        logger.info(
+            "request_id=%s routed route=%s tool=%s route_ms=%.2f",
+            state.get("request_id", "unknown"),
+            decision.route,
+            decision.mcp_tool,
+            timings["route_ms"],
+        )
         return {
             "route": decision.route,
             "policy_query": decision.policy_query,
@@ -120,6 +199,7 @@ class ResolveAIAgent:
             "leave_type": decision.leave_type,
             "mcp_tool": decision.mcp_tool,
             "clarification_message": decision.clarification_message,
+            "timings_ms": timings,
         }
 
     @staticmethod
@@ -128,7 +208,9 @@ class ResolveAIAgent:
 
     def _rag_node(self, state: AgentState) -> dict[str, Any]:
         result = self.rag_service.answer_question(db=self.db, question=state["question"])
-        return {"policy_result": result}
+        timings = dict(state.get("timings_ms", {}))
+        timings.update(result.timings_ms)
+        return {"policy_result": result, "timings_ms": timings}
 
     async def _invoke_mcp(self, state: AgentState) -> dict[str, Any]:
         tool_name = state.get("mcp_tool")
@@ -141,39 +223,55 @@ class ResolveAIAgent:
             arguments["year"] = state.get("year")
             arguments["leave_type"] = state.get("leave_type")
 
+        mcp_start = time.perf_counter()
         try:
             async with self.mcp_client_factory() as client:
                 discovered = await client.list_tools()
                 discovered_names = {t["name"] for t in discovered}
                 if tool_name not in discovered_names:
+                    mcp_ms = round((time.perf_counter() - mcp_start) * 1000.0, 2)
                     return {
                         "mcp_result": None,
                         "mcp_error": (
                             f"Requested tool '{tool_name}' is not available on MCP server."
                         ),
+                        "mcp_ms": mcp_ms,
                     }
                 result = await client.call_tool(tool_name, arguments)
-                return {"mcp_result": result, "mcp_error": None}
+                mcp_ms = round((time.perf_counter() - mcp_start) * 1000.0, 2)
+                return {"mcp_result": result, "mcp_error": None, "mcp_ms": mcp_ms}
         except MCPToolError as exc:
+            mcp_ms = round((time.perf_counter() - mcp_start) * 1000.0, 2)
             logger.warning("MCP tool '%s' returned an error: %s", tool_name, exc)
-            return {"mcp_result": None, "mcp_error": str(exc)}
+            return {"mcp_result": None, "mcp_error": str(exc), "mcp_ms": mcp_ms}
         except MCPClientError as exc:
+            mcp_ms = round((time.perf_counter() - mcp_start) * 1000.0, 2)
             logger.warning("MCP client failure for tool '%s': %s", tool_name, exc)
             return {
                 "mcp_result": None,
                 "mcp_error": "Employee data service is temporarily unavailable via MCP.",
+                "mcp_ms": mcp_ms,
             }
 
     async def _mcp_node(self, state: AgentState) -> dict[str, Any]:
-        return await self._invoke_mcp(state)
+        outcome = await self._invoke_mcp(state)
+        timings = dict(state.get("timings_ms", {}))
+        if "mcp_ms" in outcome:
+            timings["mcp_ms"] = outcome.pop("mcp_ms")
+        return {**outcome, "timings_ms": timings}
 
     async def _combined_node(self, state: AgentState) -> dict[str, Any]:
         policy_question = (state.get("policy_query") or "").strip() or state["question"]
         policy_result = self.rag_service.answer_question(db=self.db, question=policy_question)
         mcp_outcome = await self._invoke_mcp(state)
+        timings = dict(state.get("timings_ms", {}))
+        timings.update(policy_result.timings_ms)
+        if "mcp_ms" in mcp_outcome:
+            timings["mcp_ms"] = mcp_outcome.pop("mcp_ms")
         return {
             "policy_result": policy_result,
             **mcp_outcome,
+            "timings_ms": timings,
         }
 
     def _clarification_node(self, state: AgentState) -> dict[str, Any]:
@@ -263,5 +361,37 @@ class ResolveAIAgent:
         }
 
     async def ainvoke(self, question: str) -> AgentState:
-        """Execute the compiled LangGraph workflow for a user question."""
-        return await self._graph.ainvoke({"question": question})
+        """Execute the compiled LangGraph workflow and record stage-wise timings."""
+        request_id = uuid.uuid4().hex[:12]
+        total_start = time.perf_counter()
+        metrics_token = reset_llm_request_metrics()
+        try:
+            final_state = await self._graph.ainvoke(
+                {
+                    "question": question,
+                    "request_id": request_id,
+                    "timings_ms": {},
+                }
+            )
+            llm_metrics = get_llm_request_metrics()
+        finally:
+            from app.services.llm_service import _llm_metrics_var
+
+            _llm_metrics_var.reset(metrics_token)
+
+        timings = dict(final_state.get("timings_ms", {}))
+        timings["total_ms"] = round((time.perf_counter() - total_start) * 1000.0, 2)
+        final_state["timings_ms"] = timings
+        final_state["llm_calls"] = llm_metrics.get("llm_calls", 0)
+        final_state["llm_retries"] = llm_metrics.get("llm_retries", 0)
+        logger.info(
+            "request_id=%s completed status=%s route_used=%s llm_calls=%d llm_retries=%d "
+            "timings_ms=%s",
+            request_id,
+            final_state.get("status"),
+            final_state.get("route_used"),
+            final_state["llm_calls"],
+            final_state["llm_retries"],
+            timings,
+        )
+        return final_state

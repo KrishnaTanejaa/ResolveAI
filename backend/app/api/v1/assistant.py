@@ -17,6 +17,7 @@ from app.services.llm_service import (
     LLMConfigurationError,
     LLMProvider,
     LLMProviderError,
+    LLMServiceUnavailableError,
     get_llm_provider,
 )
 from app.services.rag_service import RAGService
@@ -76,6 +77,12 @@ async def ask_assistant(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
+    except LLMServiceUnavailableError as exc:
+        logger.warning("Assistant request failed due to temporary upstream LLM unavailability")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     except LLMProviderError as exc:
         logger.warning("Assistant request failed due to upstream LLM provider error")
         raise HTTPException(
@@ -103,4 +110,8 @@ async def ask_assistant(
         ],
         route_used=state.get("route_used", "rag"),
         tools_used=state.get("tools_used", []),
+        redactions_applied=state.get("redactions_applied", []),
+        timings_ms=state.get("timings_ms", {}),
+        llm_calls=state.get("llm_calls", 0),
+        llm_retries=state.get("llm_retries", 0),
     )

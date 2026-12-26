@@ -49,19 +49,38 @@ class DeterministicFakeEmbeddingProvider:
 
 
 class FakeLLMProvider:
-    """Deterministic LLM test double returning a preconfigured JSON string or raising."""
+    """Deterministic LLM test double returning preconfigured JSON strings or raising."""
 
-    def __init__(self, response_text: str | None = None, error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        response_text: str | None = None,
+        error: Exception | None = None,
+        responses: list[str] | None = None,
+    ) -> None:
         self.response_text = response_text
         self.error = error
+        self.responses = list(responses) if responses is not None else None
         self.calls: list[tuple[str, str]] = []
 
     def generate_json(self, system_prompt: str, user_prompt: str) -> str:
         self.calls.append((system_prompt, user_prompt))
         if self.error is not None:
             raise self.error
+        if self.responses is not None:
+            if not self.responses:
+                raise AssertionError("FakeLLMProvider ran out of queued responses.")
+            return self.responses.pop(0)
         assert self.response_text is not None
         return self.response_text
+
+
+def _policy_allow_and_route_llm() -> FakeLLMProvider:
+    return FakeLLMProvider(
+        responses=[
+            json.dumps({"allowed": True, "category": "safe"}),
+            json.dumps({"route": "policy_rag"}),
+        ]
+    )
 
 
 def _write_sample_kb(kb_dir: Path) -> None:
@@ -190,9 +209,7 @@ def test_rag_grounded_answer_and_server_side_citations(
             }
         )
     )
-    app.dependency_overrides[get_llm_provider] = lambda: FakeLLMProvider(
-        response_text=json.dumps({"route": "policy_rag"})
-    )
+    app.dependency_overrides[get_llm_provider] = _policy_allow_and_route_llm
     app.dependency_overrides[get_rag_service] = lambda: RAGService(
         embedding_provider=embedder,
         llm_provider=fake_llm,
@@ -236,9 +253,7 @@ def test_rag_rejects_fabricated_citations(
             }
         )
     )
-    app.dependency_overrides[get_llm_provider] = lambda: FakeLLMProvider(
-        response_text=json.dumps({"route": "policy_rag"})
-    )
+    app.dependency_overrides[get_llm_provider] = _policy_allow_and_route_llm
     app.dependency_overrides[get_rag_service] = lambda: RAGService(
         embedding_provider=embedder,
         llm_provider=fake_llm,
@@ -258,9 +273,7 @@ def test_rag_insufficient_context_on_empty_kb(client: TestClient) -> None:
     """Empty knowledge base returns insufficient_context without calling the LLM."""
     embedder = DeterministicFakeEmbeddingProvider()
     fake_llm = FakeLLMProvider(response_text="{}")
-    app.dependency_overrides[get_llm_provider] = lambda: FakeLLMProvider(
-        response_text=json.dumps({"route": "policy_rag"})
-    )
+    app.dependency_overrides[get_llm_provider] = _policy_allow_and_route_llm
     app.dependency_overrides[get_rag_service] = lambda: RAGService(
         embedding_provider=embedder,
         llm_provider=fake_llm,
@@ -328,9 +341,7 @@ def test_assistant_malformed_llm_response_returns_502(
     embedder = DeterministicFakeEmbeddingProvider()
     ingest_knowledge_base(db_session, kb_dir, embedder)
 
-    app.dependency_overrides[get_llm_provider] = lambda: FakeLLMProvider(
-        response_text=json.dumps({"route": "policy_rag"})
-    )
+    app.dependency_overrides[get_llm_provider] = _policy_allow_and_route_llm
     app.dependency_overrides[get_rag_service] = lambda: RAGService(
         embedding_provider=embedder,
         llm_provider=FakeLLMProvider(response_text="not valid json"),
@@ -403,9 +414,7 @@ def test_real_sentence_transformer_typo_retrieval_regression(
             }
         )
     )
-    app.dependency_overrides[get_llm_provider] = lambda: FakeLLMProvider(
-        response_text=json.dumps({"route": "policy_rag"})
-    )
+    app.dependency_overrides[get_llm_provider] = _policy_allow_and_route_llm
     app.dependency_overrides[get_rag_service] = lambda: RAGService(
         embedding_provider=provider,
         llm_provider=fake_llm,

@@ -3,7 +3,7 @@
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
 from app.schemas.ticket import HealthResponse, ReadinessResponse
+from app.services.embedding_service import get_embedding_provider
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
@@ -27,8 +28,12 @@ def health_check(settings: Annotated[Settings, Depends(get_settings)]) -> Health
 
 
 @router.get("/ready", response_model=ReadinessResponse, status_code=status.HTTP_200_OK)
-def readiness_check(db: Annotated[Session, Depends(get_db)]) -> ReadinessResponse:
-    """Verify PostgreSQL connectivity and return HTTP 503 if unavailable."""
+def readiness_check(
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ReadinessResponse:
+    """Verify PostgreSQL connectivity and embedding initialization; return 503 if not ready."""
     try:
         db.execute(text("SELECT 1"))
     except SQLAlchemyError as exc:
@@ -37,5 +42,13 @@ def readiness_check(db: Annotated[Session, Depends(get_db)]) -> ReadinessRespons
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Database is unavailable",
         ) from exc
+
+    if settings.prewarm_embeddings:
+        prewarm_failed = getattr(request.app.state, "embedding_prewarm_failed", False)
+        if prewarm_failed or not get_embedding_provider().is_ready:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Embedding model is not ready",
+            )
 
     return ReadinessResponse(status="ready", database="connected")

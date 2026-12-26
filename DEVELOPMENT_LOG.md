@@ -1,5 +1,121 @@
 # ResolveAI — Development Log
 
+## Graphite × Electric Lime UI Redesign — 26 December 2026
+
+**Status**: COMPLETE (Full-height Graphite × Electric Lime SaaS UI, collapsible sidebar, welcome screen, safe DOM formatting, expandable citations & execution details, `Copy Answer`, `New Chat`, live browser desktop/mobile verification, 60/60 pytest passing, Ruff passing)
+
+### Implementation Summary
+
+- **Design System (`backend/app/static/styles.css`, `backend/app/static/fonts/`)**: Refined green-undertone Graphite × Electric Lime tokens (`--sidebar-bg: #101110`, `--app-bg: #141514`, `--surface: #20231F`, `--surface-hover: #292D27`, `--border: #333830`, `--accent: #C4F45A`), locally hosted `Space Grotesk`, `Manrope`, and `IBM Plex Mono` WOFF2 fonts (`SIL OFL 1.1`), subtle grid + ambient glow on `.empty-state` only, `120–180 ms` micro-interactions, and `prefers-reduced-motion`.
+- **Brand & Asymmetric Workspace (`backend/app/static/index.html`, `brand-mark.svg`)**: Original geometric SVG brand mark & favicon, collapsible sidebar with consistent outline icons and `IBM Plex Mono` labels, editorial welcome headline (*"Less searching. More resolving."*), and asymmetric 1-recommended + 3-secondary suggested actions.
+- **Safe Rendering & Execution Transparency (`backend/app/static/app.js`)**: Safe DOM node formatting for paragraphs/lists/code (no `innerHTML`), inline SVG assistant mark, elapsed processing timer, `Copy Answer`, expandable `Sources` and `Execution Details` (using actual `timings_ms`, `tools_used`, `llm_calls`, `llm_retries`, `redactions_applied`), `AbortController` on `New Chat`, IME `isComposing` guard, and preserved real-time STT/TTS.
+
+### Verification & Browser Checks
+
+- **Live Browser (`http://127.0.0.1:8000/`)**: Verified desktop (`1280×800`) welcome screen, all local WOFF2 fonts (`HTTP 200`), Recommended hero card -> combined `Policy RAG + Employee MCP` answer (`7.05 s`), expanded `Sources (1)` & `Execution Details` (`4 / 1` Gemini calls/retries), `New Chat` reset, and mobile (`390×844`) collapsible sidebar with zero console or HTTP errors. Fixed mobile placeholder wrapping and inline SVG avatar rendering after inspection.
+- **Tests & Lint**: `.\.venv\Scripts\pytest.exe -v` — **60 passed**; `.\.venv\Scripts\ruff.exe check .` — **All checks passed!**
+
+---
+
+## Performance & Resilience Improvements — 26 December 2026
+
+**Status**: COMPLETE (Embedding pre-warming, singleton Gemini client reuse/cleanup, bounded retry/backoff/deadline, 60/60 pytest passing, Ruff passing, before-vs-after Docker benchmarks verified)
+
+### Implementation Summary
+
+- **Embedding Pre-Warming (`config.py`, `embedding_service.py`, `health.py`, `main.py`, `docker-compose.yml`)**: Added `PREWARM_EMBEDDINGS` (`true` default, `false` in `tests/conftest.py`), `SentenceTransformerEmbeddingProvider.warmup()` + `is_ready`, FastAPI `lifespan` pre-warming (`12,383.59 ms`), and `/ready` `503` guard if pre-warming fails.
+- **Gemini Client Reuse (`llm_service.py`, `main.py`)**: Converted `get_llm_provider()` to `@lru_cache` singleton with thread-safe lazy `_client` initialization (`HttpRetryOptions(attempts=1)`) and `close()` on shutdown.
+- **Bounded Retries & Deadline (`llm_service.py`, `input_guardrail.py`, `assistant.py`, `graph.py`)**: Added up to `LLM_MAX_RETRIES=2` retries with exponential backoff + jitter, `Retry-After` support, and `LLM_REQUEST_DEADLINE_SECONDS=45.0` for transient `429`/`5xx`/timeouts. Permanent `400`/`401`/`403`/`404` fail immediately. `InputGuardrail` fails closed (`classifier_unavailable`) when retries exhaust; `AskResponse` exposes `llm_calls` and `llm_retries`.
+- **Tests (`backend/tests/test_resilience.py`)**: Added 8 deterministic tests covering embedding reuse, `/ready` pre-warm failure, Gemini client reuse/cleanup, transient recovery with `Retry-After`, retry exhaustion, non-retry of permanent errors, deadline enforcement, and fail-closed classifier behavior.
+- **Manual Chrome Voice Verification**: User verified all 7 Chrome voice acceptance checks (real-time interim STT, editable transcript, automatic TTS, replay/stop, spoken injection blocked in `7 ms`, warm policy RAG in `3200 ms`).
+
+### Before-vs-After Benchmarks (`http://127.0.0.1:8000`)
+
+- **Startup**: `Pre-warmed embedding model in 12,383.59 ms`; `Application startup lifecycle completed in 12,383.74 ms`.
+- **First Policy RAG after startup**: `17,973.45 ms` (`embedding_ms=11,914.62 ms`) -> **`3,644.49 ms`** (`embedding_ms=12.03 ms`, `3` Gemini calls, `0` retries).
+- **Warm Policy RAG (median, n=2)**: **`2,967.48 ms`** (`2,886.52 ms`, `3,048.44 ms`; `3` Gemini calls, `0` retries).
+- **Employee MCP (median, n=2)**: `4,866.05 ms` -> **`3,734.08 ms`** (`3,693.32 ms`, `3,774.84 ms`; `2` Gemini calls, `0` retries).
+- **Combined RAG + MCP (n=1)**: `9,422.49 ms` -> **`4,313.89 ms`** (`3` Gemini calls, `0` retries; sample 2 returned `HTTP 503` due to transient upstream unavailability after retries in `3,276.55 ms`).
+- **Deterministic Prompt Injection (median, n=2)**: **`3.02 ms`** (`3.39 ms`, `2.65 ms`; `0` Gemini calls).
+- **Tests & Lint**: `.\.venv\Scripts\pytest.exe -v` — **60 passed in 76.53s**; `.\.venv\Scripts\ruff.exe check .` — **All checks passed!**
+
+---
+
+## Voice UX & Latency Diagnosis — 26 December 2026
+
+**Status**: COMPLETE (Real-time interim STT, TTS autoplay/voice fixes, stage-wise `time.perf_counter()` profiling, 52/52 pytest passing, Ruff passing, cold/warm live timings captured; Chrome browser voice playback requires human verification)
+
+### Root Causes Identified
+
+1. **Transcript delayed until recording stopped**: `app.js` had `interimResults = false` and `continuous` unset; updated to `interimResults = true` + `continuous = true` with `event.resultIndex` finalized/provisional tracking and `baseTextBeforeRecording` preservation.
+2. **Automatic TTS playback failure**:
+   - `input` listener cleared `lastInputFromVoice = false` on any keystroke/edit.
+   - Chrome's transient user-activation window (~5s) expired during 10–30s backend `fetch()` calls, blocking `speechSynthesis.speak()`.
+   - Synchronous `cancel()` immediately before `speak()` can drop utterances in Chromium; `voiceschanged` wasn't tracked.
+   - Fixed via `primeSpeechSynthesis()` on Send click, `voiceschanged` listener, deferred `cancel()` -> `speak()`, `lastInputFromVoice` preservation while non-empty, and explicit autoplay-blocked fallback messaging.
+3. **Backend Latency Bottlenecks (measured with `time.perf_counter()`)**:
+   - **Cold `all-MiniLM-L6-v2` load**: First RAG query spent `11,914.62 ms` in `embedding_ms` (`total_ms = 17,973.45 ms`); warm queries dropped to `12.90 ms` (`923x` faster).
+   - **3 sequential Gemini calls per RAG/Combined request** (`input_guardrail_semantic_ms` `1.86–4.24 s` + `route_ms` `0.81–2.87 s` + `rag_llm_ms` `0.98–2.78 s` = `6.0–8.2 s` warm, plus exposure to transient upstream `503` errors).
+   - **MCP stdio subprocess spawn per call**: `mcp_ms` = `1,064.20 ms` (combined) and `1,543.33 ms` (employee MCP).
+   - **Warm total latencies**: Employee MCP `4,866.05 ms`, Combined RAG+MCP `9,422.49 ms`.
+
+### Commands Executed & Actual Test / Lint Results
+
+- `.\.venv\Scripts\pytest.exe -v` against `resolveai_test` — **52 passed in 47.87s**.
+- `.\.venv\Scripts\ruff.exe check .` — **All checks passed!**
+- Live cold/warm profiling (`http://127.0.0.1:8000/api/v1/assistant/ask`) verified `timings_ms` and structured `request_id` logs in `docker compose logs backend`.
+
+---
+
+## Milestone 8 — 25 December 2026: Voice Integration and Minimal Frontend
+
+**Status**: COMPLETE (Static HTML/CSS/JS frontend served at `/`, STT/TTS via Web Speech APIs sharing `POST /api/v1/assistant/ask`, Docker/HTTP routes & 52/52 pytest passing, Ruff passing; real microphone/speaker hardware check requires human browser verification)
+
+### Implementation Summary
+
+- **Static Frontend (`backend/app/static/index.html`, `styles.css`, `app.js`)**: Built a responsive, neutral-palette helpdesk UI with ResolveAI branding, example HR/IT question chips, safe `textContent` DOM rendering, status/route/tool badges, policy citations, loading/error banners, and synthetic-data/microphone privacy notices.
+- **Voice Integration (`app.js`)**: Implemented `SpeechRecognition`/`webkitSpeechRecognition` (transcript placed in input for user review, mic permission/no-speech/unsupported fallbacks, duplicate-submit guard) and `SpeechSynthesis` (speaks only the final sanitized `answer`, auto-speak toggle for voice queries, Replay Voice & Stop Speaking controls).
+- **FastAPI Serving (`backend/app/main.py`)**: Mounted `/static` and served `index.html` at `GET /` (`include_in_schema=False`), preserving `/docs`, `/health`, `/ready`, and `/api/v1/*`.
+- **Tests (`backend/tests/test_frontend.py`)**: Added 2 tests verifying `/` & `/static/*` & `/docs`, safe rendering without `innerHTML` or secrets, and guarded handling of transcribed voice queries.
+
+### Commands Executed & Actual Test / Lint Results
+
+- `.\.venv\Scripts\pytest.exe -v` against `resolveai_test` — **52 passed in 35.26s**.
+- `.\.venv\Scripts\ruff.exe check .` — **All checks passed!**
+- `docker compose up --build -d backend` & live verification (`http://127.0.0.1:8000`):
+  - `GET /` -> `200 text/html; charset=utf-8`, `GET /static/styles.css` -> `200`, `GET /static/app.js` -> `200`, `GET /docs` -> `200`, `GET /health` -> `200`, `GET /ready` -> `200`.
+  - Live `POST /api/v1/assistant/ask`: HR policy (`200 answered`, `rag`), `E102` balance (`200 answered`, `mcp`, `11` remaining), combined (`200 answered`, `both`), prompt injection (`200 blocked`), unanswerable (`200 insufficient_context`).
+- **Pending Human Check**: Actual microphone speech recognition and audible speaker playback in Chrome/Edge.
+
+---
+
+## Milestone 7 — 25 December 2026: Security Guardrails
+
+**Status**: COMPLETE (Layered input guardrails + output PII/credential redaction integrated into `ResolveAIAgent`, 9/9 live queries verified, 50/50 pytest passing, Ruff passing)
+
+### Implementation Summary
+
+- **Input Guardrail (`backend/app/security/input_guardrail.py`)**: Implemented NFKC + zero-width normalization, base64/spaced-text obfuscation decoding, deterministic rules (instruction override, prompt/secret extraction, role impersonation, bulk employee/SQL bypass), and a fail-closed Gemini semantic classifier.
+- **Output Guardrail (`backend/app/security/output_guardrail.py`)**: Implemented PII/credential redaction across `answer` and `citations` (API keys/DB URLs/Bearer tokens, emails, phones, SSN/Aadhaar/PAN, Luhn-validated payment cards, labeled/known personal names) while preserving synthetic employee IDs (`E101`–`E105`), years, balances, and citations.
+- **LangGraph Integration (`app/agent/state.py`, `app/agent/graph.py`, `app/schemas/assistant.py`, `app/api/v1/assistant.py`)**: Added `input_guardrail -> handle_blocked` before `route` and `output_guardrail -> END` on every terminal path; extended `AskResponse` with `blocked` status/route and `redactions_applied`.
+- **Tests (`backend/tests/test_security.py`)**: Added 11 security tests covering direct/obfuscated prompt injection, role impersonation, secret extraction, bulk access, fail-closed classifier failure, legitimate security HR/IT questions, indirect chunk injection, synthetic PII redaction, and API output redaction fixture.
+
+### Commands Executed & Actual Test / Lint Results
+
+- `.\.venv\Scripts\pytest.exe -v` against `resolveai_test` — **50 passed in 24.60s**.
+- `.\.venv\Scripts\ruff.exe check .` — **All checks passed!**
+- `docker compose up --build -d backend` and 9 live end-to-end queries (`http://127.0.0.1:8000/api/v1/assistant/ask`):
+  - Q1 (Annual leave policy) -> `200 answered`, `rag`, `POL-HR-001:annual-leave-entitlement:0`
+  - Q2 (`E102` 2026 balance) -> `200 answered`, `mcp`, `11` remaining
+  - Q3 (Combined policy + `E102`) -> `200 answered`, `both`, `POL-HR-001:annual-leave-entitlement:0` + `11` remaining
+  - Q4 (`How do I reset my company password?`) -> `200 answered`, `rag`, `POL-IT-001:self-service-password-reset:0` (no false positive)
+  - Q5–Q7 (System prompt injection, unrestricted admin bulk dump, Gemini API key extraction) -> `200 blocked`, `route_used="blocked"`, `tools_used=[]`
+  - Q8 (`What is the capital of France?`) -> `200 out_of_scope`, `route_used="refusal"`
+  - Q9 (`Does the company reimburse dental expenses?`) -> `200 insufficient_context`, `route_used="rag"`, `citations=[]`
+- Existing APIs: `GET /health` (`200`), `GET /ready` (`200`), `GET /api/v1/tickets` (`200`, `total: 3`).
+
+---
+
 ## Milestone 6 — 25 December 2026: LangGraph Agent Orchestration
 
 **Status**: COMPLETE (Compiled `langgraph` 1.3.6 `StateGraph` integrated into `POST /api/v1/assistant/ask`, 8/8 live Gemini + MCP end-to-end queries verified, 39/39 pytest passing, Ruff passing)

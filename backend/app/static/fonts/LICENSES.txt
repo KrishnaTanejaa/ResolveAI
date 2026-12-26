@@ -1,0 +1,17 @@
+Locally Hosted Font Licenses — ResolveAI Frontend
+===================================================
+
+1. Space Grotesk (space-grotesk-500.woff2, space-grotesk-600.woff2, space-grotesk-700.woff2)
+   - Copyright: Florian Karsten (https://github.com/floriankarsten/space-grotesk)
+   - License: SIL Open Font License 1.1 (OFL-1.1)
+   - Source: @fontsource/space-grotesk
+
+2. Manrope (manrope-400.woff2, manrope-500.woff2, manrope-600.woff2)
+   - Copyright: Mikhail Sharanda (https://github.com/sharanda/manrope)
+   - License: SIL Open Font License 1.1 (OFL-1.1)
+   - Source: @fontsource/manrope
+
+3. IBM Plex Mono (ibm-plex-mono-400.woff2, ibm-plex-mono-500.woff2)
+   - Copyright: IBM Corp. (https://github.com/IBM/plex)
+   - License: SIL Open Font License 1.1 (OFL-1.1)
+   - Source: @fontsource/ibm-plex-mono

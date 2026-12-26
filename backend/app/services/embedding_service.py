@@ -1,6 +1,7 @@
 """Embedding provider abstraction and lazy-loaded SentenceTransformer implementation."""
 
 import logging
+import time
 from functools import lru_cache
 from typing import Protocol
 
@@ -30,6 +31,17 @@ class SentenceTransformerEmbeddingProvider:
         self.model_name = model_name
         self.dimension = dimension
         self._model = None
+
+    @property
+    def is_ready(self) -> bool:
+        """Return True once the embedding model is loaded in memory."""
+        return self._model is not None
+
+    def warmup(self) -> float:
+        """Load the embedding model and run a minimal warmup encode; returns elapsed ms."""
+        start = time.perf_counter()
+        self.embed_query("warmup")
+        return round((time.perf_counter() - start) * 1000.0, 2)
 
     def _get_model(self):
         if self._model is None:
