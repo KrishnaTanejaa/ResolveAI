@@ -26,7 +26,7 @@ ResolveAI is an autonomous HR and IT helpdesk agent built with FastAPI, LangGrap
 
 ```mermaid
 flowchart LR
-    UI["Web UI / Voice (/, SpeechRecognition & SpeechSynthesis)"] -->|POST /api/v1/assistant/ask| API["FastAPI Backend"]
+    UI["Web UI / Voice (/, SpeechRecognition & SpeechSynthesis)"] -->|"POST /api/v1/assistant/ask"| API["FastAPI Backend"]
     API --> IG["Input Guardrail (Deterministic + Fail-Closed Semantic Classifier)"]
     IG -->|Blocked| OG["Output PII & Credential Redaction"]
     IG -->|Allowed| LG["LangGraph StateGraph Router"]
@@ -36,7 +36,7 @@ flowchart LR
     LG -->|combined| RAG
     LG -->|combined| MCPC
     LG -->|create_ticket| DRAFT["Persist Pending TicketDraft (15m TTL)"]
-    LG -->|clarification / out_of_scope| OG
+    LG -->|"clarification / out_of_scope"| OG
 
     MCPC <-->|MCP stdio| MCPS["FastMCP Server (get_leave_balance, get_employee_details, create_ticket)"]
     RAG --> DB[("PostgreSQL 16 + pgvector")]
@@ -48,8 +48,8 @@ flowchart LR
     DRAFT --> OG
     OG --> API
 
-    UI -->|POST /tickets/{draft_id}/confirm| CONF["Server-Side Approval Check (SELECT FOR UPDATE)"]
-    CONF -->|status == approved| MCPC
+    UI -->|"POST /tickets/{draft_id}/confirm"| CONF["Server-Side Approval Check (SELECT FOR UPDATE)"]
+    CONF -->|"status == approved"| MCPC
 ```
 
 ---
