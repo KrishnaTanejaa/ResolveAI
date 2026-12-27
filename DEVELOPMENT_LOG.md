@@ -1,5 +1,43 @@
 # ResolveAI — Development Log
 
+## Final Pre-Submission Validation & Freeze — 26 December 2026
+
+**Status**: COMPLETE (Closed direct `POST /api/v1/tickets` bypass via `ENABLE_DIRECT_TICKET_API=false`, verified approval recovery on MCP failure, passed 10/10 live assignment questions + Q10 PostgreSQL check, restructured `README.md`, completed repo/history audit, 69/69 pytest passing, Ruff passing)
+
+### Summary of Changes & Verification
+
+- **Bypass Closure (`app/core/config.py`, `app/api/v1/tickets.py`, `.env.example`, `tests/test_tickets.py`, `tests/test_rag.py`)**: Added `ENABLE_DIRECT_TICKET_API=false` default. `POST /api/v1/tickets` now returns `HTTP 403` unless explicitly enabled for local legacy testing; `GET /api/v1/tickets` and `GET /api/v1/tickets/{ticket_id}` remain operational.
+- **Security Review & Recovery (`tests/test_ticket_hitl.py`)**: Verified `approve_draft_for_execution` + `execute_approved_draft` row-locking (`with_for_update()`), session binding, expiration, and added `test_confirm_recovers_after_mcp_failure_on_approved_draft` proving safe recovery if MCP fails after server-side approval.
+- **Live 10-Question Evaluation & CLI Idempotency (`http://127.0.0.1:8000`)**: Rebuilt `resolveai-backend` without deleting DB volumes (`alembic current` = `20261226_0004 (head)`). Verified idempotent `app.cli.ingest` (`unchanged=6`) and `app.cli.seed_employees` (`unchanged=5/10`). All 10 mandatory assignment questions passed, including Q10 HITL confirmation (`ticket_id=fc69d845-c59d-43e6-b839-e35b010901c8` verified in PostgreSQL).
+- **Tests & Lint**: `.\.venv\Scripts\ruff.exe check .` — **All checks passed!**; `.\.venv\Scripts\pytest.exe -v` — **69 passed in 31.72s**.
+
+---
+
+## Milestone 11: HITL MCP Ticket Creation & Idempotency — 26 December 2026
+
+**Status**: COMPLETE (MCP `create_ticket` tool, LangGraph `create_ticket` routing, `ticket_drafts` + `tickets.source_draft_id` Alembic `20261226_0004`, server-side HITL approval & session binding, DB-enforced transactional idempotency, frontend ticket preview UI, live PostgreSQL verification, 67/67 pytest passing, Ruff passing)
+
+### Implementation Summary
+
+- **Schema & Migration (`app/models/ticket.py`, `migrations/versions/20261226_0004_ticket_drafts_and_idempotency.py`)**: Added `TicketDraftStatus` (`pending`, `approved`, `confirmed`, `cancelled`, `expired`), `ticket_drafts` table, and `tickets.source_draft_id` (`UUID`, FK to `ticket_drafts.id`, `uq_tickets_source_draft_id`).
+- **Draft & Idempotency Service (`app/services/ticket_draft_service.py`)**: Implemented `create_ticket_draft` (PII redaction via `OutputGuardrail`, 15m TTL), `approve_draft_for_execution` (`with_for_update()`, session check, expiration `410`, idempotent replay), `execute_approved_draft` (enforces `status == approved`, handles `IntegrityError` on `uq_tickets_source_draft_id`), and `cancel_ticket_draft`.
+- **MCP & LangGraph (`app/mcp/server.py`, `app/mcp/client.py`, `app/agent/state.py`, `router.py`, `graph.py`)**: Added `create_ticket(draft_id, session_id)` MCP tool and client method; extended LangGraph routing for explicit `create_ticket` requests (`prepare_ticket_draft` node) while keeping `ALLOWED_MCP_TOOLS` read-only so the LLM cannot self-approve or call `create_ticket`.
+- **API & Frontend (`app/schemas/assistant.py`, `app/api/v1/assistant.py`, `app/static/app.js`, `styles.css`)**: Added `session_id` to `AskRequest`, `ticket_draft` to `AskResponse`, and `POST /api/v1/assistant/tickets/{draft_id}/confirm` & `/cancel`. Added `demoSessionId` (`sessionStorage`) and `.ticket-preview-card` with Confirm & Create / Cancel controls and duplicate-click locking.
+- **Tests (`tests/test_ticket_hitl.py`, `tests/test_mcp.py`, `tests/conftest.py`)**: Added 7 integration/concurrency tests covering routing, clarification, unapproved MCP rejection, stdio MCP confirm + idempotent replay, 4-thread concurrent confirmation (1 ticket), cancel/expired/unknown/cross-session rejections, and prompt-injection/PII protection.
+
+### Verification & Live Database Results
+
+- **Tests & Lint**: `.\.venv\Scripts\ruff.exe check .` — **All checks passed!**; `.\.venv\Scripts\pytest.exe -v` — **67 passed in 55.79s**.
+- **Docker & Alembic**: Rebuilt `resolveai-backend` without deleting volumes; `docker compose exec -T backend alembic current` → `20261226_0004 (head)`.
+- **Live E2E & PostgreSQL**:
+  - `POST /api/v1/assistant/ask` (`"Create an IT support ticket: my corporate VPN disconnects every 5 minutes on macOS."`) → `status="confirmation_required"`, `draft_id="6ccd2f06-1750-4426-8acb-abc9bffea298"`, `ticket_count_before=0`.
+  - `POST /api/v1/assistant/tickets/{draft_id}/confirm` #1 → `ticket_id="181dfa6e-489f-4697-8165-6b31bcb2cb77"`, `idempotent_replay=false`.
+  - `POST /api/v1/assistant/tickets/{draft_id}/confirm` #2 → same `ticket_id="181dfa6e-489f-4697-8165-6b31bcb2cb77"`, `idempotent_replay=true`.
+  - PostgreSQL check: `ticket_drafts.status='confirmed'`, `tickets` rows for `source_draft_id='6ccd2f06-1750-4426-8acb-abc9bffea298'` = **1**.
+  - Ordinary troubleshooting (`"How do I troubleshoot VPN connection drops?"`) → `status="answered"`, `ticket_draft=null`.
+
+---
+
 ## Graphite × Electric Lime UI Redesign — 26 December 2026
 
 **Status**: COMPLETE (Full-height Graphite × Electric Lime SaaS UI, collapsible sidebar, welcome screen, safe DOM formatting, expandable citations & execution details, `Copy Answer`, `New Chat`, live browser desktop/mobile verification, 60/60 pytest passing, Ruff passing)

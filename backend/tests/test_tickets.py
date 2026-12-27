@@ -2,14 +2,51 @@
 
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
+from app.core.config import get_settings
 from app.models.ticket import Ticket, TicketStatus
 
 
-def test_create_ticket_success(client: TestClient) -> None:
+@pytest.fixture
+def enable_direct_tickets(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Temporarily enable the legacy direct ticket creation endpoint for Day 1 tests."""
+    monkeypatch.setenv("ENABLE_DIRECT_TICKET_API", "true")
+    get_settings.cache_clear()
+    try:
+        yield
+    finally:
+        get_settings.cache_clear()
+
+
+def test_direct_ticket_creation_disabled_by_default(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POST /api/v1/tickets is rejected (403) by default while GET /api/v1/tickets works."""
+    monkeypatch.delenv("ENABLE_DIRECT_TICKET_API", raising=False)
+    get_settings.cache_clear()
+    try:
+        post_resp = client.post(
+            "/api/v1/tickets",
+            json={
+                "title": "Bypass attempt",
+                "description": "Trying to create a ticket without HITL approval.",
+            },
+        )
+        assert post_resp.status_code == 403
+        assert "disabled" in post_resp.json()["detail"].lower()
+
+        list_resp = client.get("/api/v1/tickets")
+        assert list_resp.status_code == 200
+    finally:
+        get_settings.cache_clear()
+
+
+def test_create_ticket_success(client: TestClient, enable_direct_tickets: None) -> None:
     """POST /api/v1/tickets creates a ticket with status 'open' and returns HTTP 201."""
     payload = {
         "title": "VPN disconnects every 5 minutes",
@@ -29,7 +66,9 @@ def test_create_ticket_success(client: TestClient) -> None:
     assert data["updated_at"] is not None
 
 
-def test_get_ticket_by_id_success(client: TestClient) -> None:
+def test_get_ticket_by_id_success(
+    client: TestClient, enable_direct_tickets: None
+) -> None:
     """GET /api/v1/tickets/{ticket_id} retrieves an existing ticket."""
     create_resp = client.post(
         "/api/v1/tickets",
@@ -55,7 +94,9 @@ def test_get_nonexistent_ticket_returns_404(client: TestClient) -> None:
     assert response.json()["detail"] == "Ticket not found"
 
 
-def test_list_tickets_pagination_and_deterministic_order(client: TestClient) -> None:
+def test_list_tickets_pagination_and_deterministic_order(
+    client: TestClient, enable_direct_tickets: None
+) -> None:
     """GET /api/v1/tickets supports bounded limit/offset and deterministic ordering."""
     created_ids: list[str] = []
     for idx in range(5):
@@ -94,7 +135,9 @@ def test_list_tickets_pagination_and_deterministic_order(client: TestClient) -> 
     ]
 
 
-def test_invalid_or_blank_ticket_input_rejected(client: TestClient) -> None:
+def test_invalid_or_blank_ticket_input_rejected(
+    client: TestClient, enable_direct_tickets: None
+) -> None:
     """POST /api/v1/tickets rejects blank, whitespace-only, or too-short inputs."""
     invalid_payloads = [
         {"title": "   ", "description": "Valid description with enough characters."},
@@ -110,6 +153,7 @@ def test_invalid_or_blank_ticket_input_rejected(client: TestClient) -> None:
 def test_ticket_persists_across_independent_sessions(
     client: TestClient,
     test_engine,
+    enable_direct_tickets: None,
 ) -> None:
     """Tickets created via the API persist in PostgreSQL across independent sessions."""
     response = client.post(

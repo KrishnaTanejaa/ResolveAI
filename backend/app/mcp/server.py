@@ -6,6 +6,7 @@ reserved for MCP JSON-RPC protocol frames.
 
 import logging
 import sys
+import uuid
 from typing import Any, Literal
 
 from mcp.server.fastmcp import FastMCP
@@ -24,6 +25,14 @@ from app.services.employee_service import (
 )
 from app.services.employee_service import (
     get_leave_balance_by_type as fetch_leave_balance_by_type,
+)
+from app.services.ticket_draft_service import (
+    DraftExpiredError,
+    DraftNotFoundError,
+    DraftSessionMismatchError,
+    DraftStateError,
+    DraftValidationError,
+    execute_approved_draft,
 )
 
 settings = get_settings()
@@ -81,6 +90,34 @@ def get_employee_details(employee_id: str) -> dict[str, Any]:
         "department": employee.department,
         "employment_type": employee.employment_type,
     }
+
+
+@mcp.tool()
+def create_ticket(draft_id: str, session_id: str) -> dict[str, Any]:
+    """Create a support ticket strictly from a server-approved ticket draft."""
+    try:
+        parsed_draft_id = uuid.UUID(draft_id.strip())
+    except (ValueError, AttributeError) as exc:
+        raise ValueError("Invalid draft_id UUID.") from exc
+
+    try:
+        with SessionLocal() as db:
+            return execute_approved_draft(
+                db=db,
+                draft_id=parsed_draft_id,
+                session_id=session_id,
+            )
+    except (
+        DraftValidationError,
+        DraftNotFoundError,
+        DraftSessionMismatchError,
+        DraftExpiredError,
+        DraftStateError,
+    ) as exc:
+        raise ValueError(str(exc)) from exc
+    except SQLAlchemyError as exc:
+        logger.error("Database error in create_ticket: %s", type(exc).__name__)
+        raise RuntimeError("Database error while creating support ticket.") from exc
 
 
 def main() -> None:

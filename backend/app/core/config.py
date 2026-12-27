@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     rag_top_k: int = Field(default=3, alias="RAG_TOP_K")
     rag_relevance_threshold: float = Field(default=0.35, alias="RAG_RELEVANCE_THRESHOLD")
     knowledge_base_dir: str = Field(default="../knowledge_base", alias="KNOWLEDGE_BASE_DIR")
+    enable_direct_ticket_api: bool = Field(default=False, alias="ENABLE_DIRECT_TICKET_API")
 
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),

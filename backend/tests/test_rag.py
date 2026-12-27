@@ -325,11 +325,8 @@ def test_assistant_missing_api_key_returns_503_and_preserves_tickets(
     health_resp = client.get("/health")
     assert health_resp.status_code == 200
 
-    ticket_resp = client.post(
-        "/api/v1/tickets",
-        json={"title": "Laptop issue", "description": "Screen flickers after sleep."},
-    )
-    assert ticket_resp.status_code == 201
+    tickets_resp = client.get("/api/v1/tickets")
+    assert tickets_resp.status_code == 200
 
 
 def test_assistant_malformed_llm_response_returns_502(

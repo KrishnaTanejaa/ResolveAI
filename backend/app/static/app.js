@@ -27,6 +27,7 @@
     rag: "Policy RAG",
     mcp: "Employee MCP",
     both: "Policy RAG + Employee MCP",
+    ticket_draft: "Ticket Draft",
     clarification: "Clarification",
     refusal: "Out-of-Scope Refusal",
     blocked: "Security Guardrail",
@@ -38,6 +39,7 @@
     clarification_needed: "Clarification Needed",
     out_of_scope: "Out of Scope",
     blocked: "Blocked",
+    confirmation_required: "Awaiting Confirmation",
   };
 
   const STAGE_LABELS = {
@@ -48,9 +50,30 @@
     vector_retrieval_ms: "pgvector Retrieval",
     rag_llm_ms: "Answer Generation (RAG)",
     mcp_ms: "Employee MCP Lookup",
+    ticket_draft_ms: "Draft Preparation",
     output_guardrail_ms: "Output PII Redaction",
     total_ms: "Total Backend Duration",
   };
+
+  function getOrCreateDemoSessionId() {
+    const key = "resolveai_demo_session_id";
+    try {
+      let existing = window.sessionStorage.getItem(key);
+      if (existing) {
+        return existing;
+      }
+      existing =
+        window.crypto && typeof window.crypto.randomUUID === "function"
+          ? window.crypto.randomUUID()
+          : `sess-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      window.sessionStorage.setItem(key, existing);
+      return existing;
+    } catch {
+      return `sess-${Date.now()}`;
+    }
+  }
+
+  const demoSessionId = getOrCreateDemoSessionId();
 
   const SpeechRecognitionCtor =
     window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -322,6 +345,166 @@
     };
   }
 
+  function buildTicketPreviewCard(draft) {
+    const box = document.createElement("div");
+    box.className = "ticket-preview-card";
+
+    const header = document.createElement("div");
+    header.className = "ticket-preview-header";
+
+    const titleEl = document.createElement("div");
+    titleEl.className = "ticket-preview-title";
+    titleEl.textContent = draft.title || "Support Ticket Draft";
+
+    const draftPill = document.createElement("span");
+    draftPill.className = "meta-pill meta-pill-mono";
+    draftPill.textContent = `Draft ${String(draft.draft_id).slice(0, 8)}`;
+
+    header.appendChild(titleEl);
+    header.appendChild(draftPill);
+    box.appendChild(header);
+
+    const descEl = document.createElement("div");
+    descEl.className = "ticket-preview-desc";
+    descEl.textContent = draft.description || "";
+    box.appendChild(descEl);
+
+    const meta = document.createElement("div");
+    meta.className = "ticket-preview-meta";
+
+    const catPill = document.createElement("span");
+    catPill.className = "meta-pill";
+    catPill.textContent = `Category: ${draft.category}`;
+
+    const prioPill = document.createElement("span");
+    prioPill.className = "meta-pill meta-pill-mono";
+    prioPill.textContent = `Priority: ${draft.priority}`;
+
+    meta.appendChild(catPill);
+    meta.appendChild(prioPill);
+    box.appendChild(meta);
+
+    const actions = document.createElement("div");
+    actions.className = "ticket-preview-actions";
+
+    const confirmBtn = document.createElement("button");
+    confirmBtn.type = "button";
+    confirmBtn.className = "ticket-confirm-btn";
+    confirmBtn.textContent = "Confirm & Create";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "ticket-cancel-btn";
+    cancelBtn.textContent = "Cancel";
+
+    const resultBox = document.createElement("div");
+    resultBox.className = "ticket-preview-result hidden";
+
+    let actionInFlight = false;
+
+    confirmBtn.addEventListener("click", async () => {
+      if (actionInFlight) {
+        return;
+      }
+      actionInFlight = true;
+      confirmBtn.disabled = true;
+      cancelBtn.disabled = true;
+      confirmBtn.textContent = "Creating...";
+      resultBox.classList.add("hidden");
+      resultBox.classList.remove("is-error", "is-cancelled");
+
+      try {
+        const res = await fetch(
+          `/api/v1/assistant/tickets/${encodeURIComponent(draft.draft_id)}/confirm`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ session_id: demoSessionId }),
+          }
+        );
+        const body = await res.json().catch(() => null);
+        if (!res.ok) {
+          const msg = (body && body.detail) || `Confirmation failed (HTTP ${res.status}).`;
+          resultBox.textContent = typeof msg === "string" ? msg : "Unable to confirm draft.";
+          resultBox.classList.add("is-error");
+          resultBox.classList.remove("hidden");
+          confirmBtn.textContent = "Confirm & Create";
+          if (res.status !== 403 && res.status !== 404 && res.status !== 409 && res.status !== 410) {
+            confirmBtn.disabled = false;
+            cancelBtn.disabled = false;
+          }
+          return;
+        }
+        actions.classList.add("hidden");
+        const replayNote = body.idempotent_replay ? " (idempotent replay)" : "";
+        resultBox.textContent = `Ticket Created via MCP • ID: ${body.ticket_id} • Status: ${body.status}${replayNote}`;
+        resultBox.classList.remove("hidden");
+      } catch {
+        resultBox.textContent = "Network error while confirming ticket draft.";
+        resultBox.classList.add("is-error");
+        resultBox.classList.remove("hidden");
+        confirmBtn.textContent = "Confirm & Create";
+        confirmBtn.disabled = false;
+        cancelBtn.disabled = false;
+      } finally {
+        actionInFlight = false;
+      }
+    });
+
+    cancelBtn.addEventListener("click", async () => {
+      if (actionInFlight) {
+        return;
+      }
+      actionInFlight = true;
+      confirmBtn.disabled = true;
+      cancelBtn.disabled = true;
+      cancelBtn.textContent = "Cancelling...";
+      resultBox.classList.add("hidden");
+      resultBox.classList.remove("is-error", "is-cancelled");
+
+      try {
+        const res = await fetch(
+          `/api/v1/assistant/tickets/${encodeURIComponent(draft.draft_id)}/cancel`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ session_id: demoSessionId }),
+          }
+        );
+        const body = await res.json().catch(() => null);
+        if (!res.ok) {
+          const msg = (body && body.detail) || `Cancellation failed (HTTP ${res.status}).`;
+          resultBox.textContent = typeof msg === "string" ? msg : "Unable to cancel draft.";
+          resultBox.classList.add("is-error");
+          resultBox.classList.remove("hidden");
+          cancelBtn.textContent = "Cancel";
+          confirmBtn.disabled = false;
+          cancelBtn.disabled = false;
+          return;
+        }
+        actions.classList.add("hidden");
+        resultBox.textContent = "Cancelled — No ticket was created.";
+        resultBox.classList.add("is-cancelled");
+        resultBox.classList.remove("hidden");
+      } catch {
+        resultBox.textContent = "Network error while cancelling ticket draft.";
+        resultBox.classList.add("is-error");
+        resultBox.classList.remove("hidden");
+        cancelBtn.textContent = "Cancel";
+        confirmBtn.disabled = false;
+        cancelBtn.disabled = false;
+      } finally {
+        actionInFlight = false;
+      }
+    });
+
+    actions.appendChild(confirmBtn);
+    actions.appendChild(cancelBtn);
+    box.appendChild(actions);
+    box.appendChild(resultBox);
+    return box;
+  }
+
   function appendAssistantMessage(data) {
     if (emptyState) {
       emptyState.classList.add("hidden");
@@ -365,7 +548,11 @@
       statusPill.classList.add("meta-pill-blocked");
     } else if (status === "out_of_scope" || status === "insufficient_context") {
       statusPill.classList.add("meta-pill-warning");
-    } else if (status === "answered" || status === "clarification_needed") {
+    } else if (
+      status === "answered" ||
+      status === "clarification_needed" ||
+      status === "confirmation_required"
+    ) {
       statusPill.classList.add("meta-pill-accent");
     }
     statusPill.textContent = STATUS_LABELS[status] || status;
@@ -391,6 +578,10 @@
     body.className = "assistant-body";
     renderFormattedText(body, data.answer || "");
     card.appendChild(body);
+
+    if (data.ticket_draft && data.ticket_draft.draft_id) {
+      card.appendChild(buildTicketPreviewCard(data.ticket_draft));
+    }
 
     const actions = document.createElement("div");
     actions.className = "assistant-actions";
@@ -551,7 +742,7 @@
       const response = await fetch("/api/v1/assistant/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({ question, session_id: demoSessionId }),
         signal: activeAbortController.signal,
       });
 

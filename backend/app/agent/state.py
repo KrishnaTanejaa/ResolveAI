@@ -8,16 +8,26 @@ RouteName = Literal[
     "policy_rag",
     "employee_mcp",
     "combined",
+    "create_ticket",
     "clarification",
     "out_of_scope",
 ]
-RouteUsed = Literal["rag", "mcp", "both", "clarification", "refusal", "blocked"]
+RouteUsed = Literal[
+    "rag",
+    "mcp",
+    "both",
+    "ticket_draft",
+    "clarification",
+    "refusal",
+    "blocked",
+]
 AgentStatus = Literal[
     "answered",
     "insufficient_context",
     "clarification_needed",
     "out_of_scope",
     "blocked",
+    "confirmation_required",
 ]
 
 
@@ -25,6 +35,7 @@ class AgentState(TypedDict, total=False):
     """Shared state passed between LangGraph nodes."""
 
     question: str
+    session_id: str
     request_id: str
     timings_ms: dict[str, float]
     guardrail_allowed: bool
@@ -39,6 +50,12 @@ class AgentState(TypedDict, total=False):
     leave_type: Literal["annual", "sick"] | None
     mcp_tool: Literal["get_leave_balance", "get_employee_details"] | None
     clarification_message: str | None
+
+    ticket_title: str | None
+    ticket_description: str | None
+    ticket_category: str | None
+    ticket_priority: str | None
+    ticket_draft: dict[str, Any] | None
 
     policy_result: RAGResult | None
     mcp_result: dict[str, Any] | None

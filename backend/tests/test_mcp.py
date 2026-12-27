@@ -32,7 +32,7 @@ async def test_mcp_server_initialization_and_tool_discovery(db_session: Session)
         tools = await client.list_tools()
 
     tool_names = {tool["name"] for tool in tools}
-    assert tool_names == {"get_leave_balance", "get_employee_details"}
+    assert tool_names == {"get_leave_balance", "get_employee_details", "create_ticket"}
     for tool in tools:
         assert "inputSchema" in tool
         assert isinstance(tool["inputSchema"], dict)

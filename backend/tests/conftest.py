@@ -63,7 +63,7 @@ def db_session(test_engine) -> Generator[Session, None, None]:
         session.execute(
             text(
                 "TRUNCATE TABLE leave_balances, employees, "
-                "policy_chunks, policy_documents, tickets CASCADE"
+                "policy_chunks, policy_documents, tickets, ticket_drafts CASCADE"
             )
         )
         session.commit()

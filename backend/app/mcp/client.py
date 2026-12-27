@@ -165,3 +165,10 @@ class EmployeeMCPClient:
             "get_employee_details",
             {"employee_id": employee_id},
         )
+
+    async def create_ticket(self, draft_id: str, session_id: str) -> dict[str, Any]:
+        """Invoke the guarded create_ticket MCP tool for a server-approved draft."""
+        return await self.call_tool(
+            "create_ticket",
+            {"draft_id": draft_id, "session_id": session_id},
+        )

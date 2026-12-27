@@ -20,6 +20,7 @@ from app.services.llm_service import (
     reset_llm_request_metrics,
 )
 from app.services.rag_service import INSUFFICIENT_CONTEXT_MESSAGE, RAGResult, RAGService
+from app.services.ticket_draft_service import DraftValidationError, create_ticket_draft
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +95,7 @@ class ResolveAIAgent:
         builder.add_node("run_rag", self._rag_node)
         builder.add_node("run_mcp", self._mcp_node)
         builder.add_node("run_combined", self._combined_node)
+        builder.add_node("prepare_ticket_draft", self._prepare_ticket_draft_node)
         builder.add_node("handle_clarification", self._clarification_node)
         builder.add_node("handle_refusal", self._refusal_node)
         builder.add_node("synthesize", self._synthesize_node)
@@ -115,6 +117,7 @@ class ResolveAIAgent:
                 "policy_rag": "run_rag",
                 "employee_mcp": "run_mcp",
                 "combined": "run_combined",
+                "create_ticket": "prepare_ticket_draft",
                 "clarification": "handle_clarification",
                 "out_of_scope": "handle_refusal",
             },
@@ -122,6 +125,7 @@ class ResolveAIAgent:
         builder.add_edge("run_rag", "synthesize")
         builder.add_edge("run_mcp", "synthesize")
         builder.add_edge("run_combined", "synthesize")
+        builder.add_edge("prepare_ticket_draft", "output_guardrail")
         builder.add_edge("handle_blocked", "output_guardrail")
         builder.add_edge("handle_clarification", "output_guardrail")
         builder.add_edge("handle_refusal", "output_guardrail")
@@ -198,7 +202,56 @@ class ResolveAIAgent:
             "year_assumed": year_assumed,
             "leave_type": decision.leave_type,
             "mcp_tool": decision.mcp_tool,
+            "ticket_title": decision.ticket_title,
+            "ticket_description": decision.ticket_description,
+            "ticket_category": decision.ticket_category,
+            "ticket_priority": decision.ticket_priority,
             "clarification_message": decision.clarification_message,
+            "timings_ms": timings,
+        }
+
+    def _prepare_ticket_draft_node(self, state: AgentState) -> dict[str, Any]:
+        draft_start = time.perf_counter()
+        session_id = state.get("session_id") or uuid.uuid4().hex
+        try:
+            draft = create_ticket_draft(
+                db=self.db,
+                session_id=session_id,
+                title=state.get("ticket_title") or "",
+                description=state.get("ticket_description") or "",
+                category=state.get("ticket_category"),
+                priority=state.get("ticket_priority"),
+            )
+        except DraftValidationError as exc:
+            return {
+                "answer": str(exc),
+                "status": "clarification_needed",
+                "citations": [],
+                "route_used": "clarification",
+                "tools_used": [],
+            }
+
+        timings = dict(state.get("timings_ms", {}))
+        timings["ticket_draft_ms"] = round((time.perf_counter() - draft_start) * 1000.0, 2)
+        return {
+            "answer": (
+                f'I prepared a support ticket draft ("{draft.title}") for your review. '
+                "Confirm to create the ticket or cancel."
+            ),
+            "status": "confirmation_required",
+            "citations": [],
+            "route_used": "ticket_draft",
+            "tools_used": ["ticket_draft"],
+            "ticket_draft": {
+                "draft_id": str(draft.id),
+                "session_id": draft.session_id,
+                "title": draft.title,
+                "description": draft.description,
+                "category": draft.category,
+                "priority": draft.priority,
+                "status": draft.status.value,
+                "expires_at": draft.expires_at.isoformat(),
+            },
             "timings_ms": timings,
         }
 
@@ -360,15 +413,17 @@ class ResolveAIAgent:
             "tools_used": tools_used,
         }
 
-    async def ainvoke(self, question: str) -> AgentState:
+    async def ainvoke(self, question: str, session_id: str | None = None) -> AgentState:
         """Execute the compiled LangGraph workflow and record stage-wise timings."""
         request_id = uuid.uuid4().hex[:12]
+        resolved_session = (session_id or "").strip() or uuid.uuid4().hex
         total_start = time.perf_counter()
         metrics_token = reset_llm_request_metrics()
         try:
             final_state = await self._graph.ainvoke(
                 {
                     "question": question,
+                    "session_id": resolved_session,
                     "request_id": request_id,
                     "timings_ms": {},
                 }

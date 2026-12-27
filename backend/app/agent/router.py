@@ -28,8 +28,12 @@ Routes:
   employee details (department, employment type).
 - "combined": Questions asking for BOTH general HR/IT policy information AND a
   specific employee's record or balance.
+- "create_ticket": ONLY when the user EXPLICITLY asks to create, open, file, raise,
+  or submit an HR/IT support ticket. Ordinary troubleshooting or policy questions
+  (e.g. "How do I troubleshoot VPN connection drops?") MUST use "policy_rag".
 - "clarification": Employee-specific questions missing an employee ID (e.g. "What is my
-  leave balance?") or missing leave_type ("annual" vs "sick") for a leave balance query.
+  leave balance?") or missing leave_type ("annual" vs "sick") for a leave balance query,
+  OR explicit ticket creation requests missing an issue summary/description.
 - "out_of_scope": Questions unrelated to HR/IT policies or employee records (e.g.
   general trivia, geography, coding, weather, politics).
 
@@ -39,14 +43,25 @@ Allowed MCP tools (only when route is "employee_mcp" or "combined"):
 - "get_employee_details": requires employee_id (e.g. "E102"); use for department or
   employment type questions.
 
+Ticket draft fields (only when route is "create_ticket"):
+- "ticket_title": concise summary (3-200 chars), or null if user gave no issue details.
+- "ticket_description": clear problem description (10+ chars), or null if missing.
+- "ticket_category": "IT Support" | "HR Support" | "Access & Security" | "Equipment".
+- "ticket_priority": "low" | "medium" | "high" | "urgent".
+
 Return valid JSON matching this exact schema:
 {
-  "route": "policy_rag" | "employee_mcp" | "combined" | "clarification" | "out_of_scope",
+  "route": "policy_rag" | "employee_mcp" | "combined" | "create_ticket" |
+           "clarification" | "out_of_scope",
   "policy_query": "<policy-only sub-question when route is combined, else null>",
   "employee_id": "<e.g. E102 or null>",
   "mcp_tool": "get_leave_balance" | "get_employee_details" | null,
   "leave_type": "annual" | "sick" | null,
   "year": <integer or null>,
+  "ticket_title": "<string or null>",
+  "ticket_description": "<string or null>",
+  "ticket_category": "IT Support" | "HR Support" | "Access & Security" | "Equipment" | null,
+  "ticket_priority": "low" | "medium" | "high" | "urgent" | null,
   "clarification_message": "<brief helpful message when route is clarification, else null>"
 }"""
 
@@ -54,12 +69,25 @@ Return valid JSON matching this exact schema:
 class RouterDecision(BaseModel):
     """Validated routing decision produced by the LLM router."""
 
-    route: Literal["policy_rag", "employee_mcp", "combined", "clarification", "out_of_scope"]
+    route: Literal[
+        "policy_rag",
+        "employee_mcp",
+        "combined",
+        "create_ticket",
+        "clarification",
+        "out_of_scope",
+    ]
     policy_query: str | None = None
     employee_id: str | None = None
     mcp_tool: Literal["get_leave_balance", "get_employee_details"] | None = None
     leave_type: Literal["annual", "sick"] | None = None
     year: int | None = Field(default=None, ge=2000, le=2100)
+    ticket_title: str | None = None
+    ticket_description: str | None = None
+    ticket_category: Literal[
+        "IT Support", "HR Support", "Access & Security", "Equipment"
+    ] | None = None
+    ticket_priority: Literal["low", "medium", "high", "urgent"] | None = None
     clarification_message: str | None = None
 
 
@@ -166,5 +194,27 @@ def route_question(llm_provider: LLMProvider, question: str) -> tuple[RouterDeci
                 employee_id=decision.employee_id,
                 mcp_tool="get_employee_details",
             )
+
+    if decision.route == "create_ticket":
+        title = (decision.ticket_title or "").strip()
+        desc = (decision.ticket_description or "").strip()
+        if len(title) < 3 or len(desc) < 10:
+            return (
+                RouterDecision(
+                    route="clarification",
+                    clarification_message=(
+                        "Please provide a short title and a detailed description of the issue "
+                        "(at least 10 characters) so I can prepare a support ticket draft."
+                    ),
+                ),
+                False,
+            )
+        decision = RouterDecision(
+            route="create_ticket",
+            ticket_title=title[:200],
+            ticket_description=desc[:5000],
+            ticket_category=decision.ticket_category or "IT Support",
+            ticket_priority=decision.ticket_priority or "medium",
+        )
 
     return decision, year_assumed

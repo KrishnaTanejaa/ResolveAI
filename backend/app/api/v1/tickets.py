@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.session import get_db
 from app.schemas.ticket import TicketCreate, TicketListResponse, TicketResponse
 from app.services import ticket_service
@@ -25,7 +26,15 @@ def create_ticket(
     payload: TicketCreate,
     db: Annotated[Session, Depends(get_db)],
 ) -> TicketResponse:
-    """Create and persist a new IT support ticket."""
+    """Create and persist a new IT support ticket (disabled by default; requires HITL)."""
+    if not get_settings().enable_direct_ticket_api:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Direct ticket creation is disabled. "
+                "Use the ResolveAI assistant with human-in-the-loop confirmation."
+            ),
+        )
     try:
         ticket = ticket_service.create_ticket(db=db, payload=payload)
     except SQLAlchemyError as exc:
